@@ -1,0 +1,261 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { api } from '../api';
+import { useAsync } from '../hooks/useAsync';
+import { useAuth } from '../auth/AuthContext';
+import DataGrid from '../components/DataGrid';
+import UploadDrawer from '../components/UploadDrawer';
+import Icon from '../components/ui/Icon';
+import { PageHeader, StatusBadge, Tabs, FilterChips } from '../components/ui/basics';
+import { EmptyState, useToast } from '../components/ui/feedback';
+import { downloadTemplate } from '../lib/excel';
+import { BUFFER_STATUS, ORDER_STATUS } from '../../shared/statuses.js';
+import { dateTime, date, money, qty } from '../format';
+
+const POLL_MS = 10_000;
+const soLink = (id) => `/sales-orders/${encodeURIComponent(id)}`;
+
+export default function SalesWorkspace() {
+  const { user } = useAuth();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') === 'orders' ? 'orders' : 'uploads';
+  const [bufferFilter, setBufferFilter] = useState('all');
+  const [orderFilter, setOrderFilter] = useState('all');
+  const [uploadOpen, setUploadOpen] = useState(false);
+
+  const buffer = useAsync((signal) => api.listBuffer(signal), [user?.email]);
+  const orders = useAsync((signal) => api.listOrders(signal), [user?.email]);
+  const reloadAll = () => Promise.all([buffer.reload(), orders.reload()]);
+
+  // While rows wait for D365, refresh quietly; pause when the tab is hidden.
+  const waiting = buffer.data?.some((r) => r.status === BUFFER_STATUS.INSERTED);
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') reloadAll();
+    }, POLL_MS);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting]);
+
+  const bufferCounts = useMemo(() => {
+    const rows = buffer.data ?? [];
+    const c = { all: rows.length };
+    Object.values(BUFFER_STATUS).forEach((s) => (c[s] = rows.filter((r) => r.status === s).length));
+    return c;
+  }, [buffer.data]);
+
+  const orderChecks = {
+    all: () => true,
+    open: (o) => o.status === ORDER_STATUS.OPEN,
+    credit: (o) => Boolean(o.creditHoldId),
+    draft: (o) => o.workflowStatus === 'Draft',
+    invoiced: (o) => o.status === ORDER_STATUS.INVOICED,
+  };
+  const orderCounts = useMemo(() => {
+    const rows = orders.data ?? [];
+    return Object.fromEntries(Object.entries(orderChecks).map(([k, f]) => [k, rows.filter(f).length]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orders.data]);
+
+  const bufferRows = bufferFilter === 'all' ? buffer.data : buffer.data?.filter((r) => r.status === bufferFilter);
+  const orderRows = orders.data?.filter(orderChecks[orderFilter]);
+
+  const bufferColumns = [
+    { key: 'status', label: 'Status', render: (r) => <StatusBadge value={r.status} /> },
+    {
+      key: 'origSalesId',
+      label: 'Sales order (D365)',
+      render: (r) =>
+        r.origSalesId ? (
+          <Link className="cell-link" to={soLink(r.origSalesId)} onClick={(e) => e.stopPropagation()}>
+            {r.origSalesId}
+          </Link>
+        ) : (
+          <span className="muted">—</span>
+        ),
+    },
+    {
+      key: 'errorMessage',
+      label: 'Error message',
+      render: (r) => (r.errorMessage ? <span className="cell-error" title={r.errorMessage}>{r.errorMessage}</span> : ''),
+    },
+    { key: 'salesOrderRef', label: 'Sales order ref.' },
+    { key: 'salesGroupRef', label: 'Sales group ref.' },
+    { key: 'ticketNumber', label: 'Ticket number' },
+    { key: 'custAccount', label: 'Customer' },
+    { key: 'itemId', label: 'Item' },
+    { key: 'qty', label: 'Quantity', align: 'num', render: (r) => qty(r.qty) },
+    { key: 'assortmentType', label: 'Assortment type', defaultHidden: true },
+    { key: 'channel', label: 'Channel', defaultHidden: true },
+    { key: 'site', label: 'Site' },
+    { key: 'warehouse', label: 'Warehouse' },
+    { key: 'location', label: 'Location', defaultHidden: true },
+    { key: 'noOfCartons', label: 'Cartons', align: 'num', defaultHidden: true },
+    { key: 'assortmentCode', label: 'Assortment code', defaultHidden: true },
+    {
+      key: 'isMutatedLine',
+      label: 'Mutated line',
+      value: (r) => (r.isMutatedLine ? 'Yes' : ''),
+      render: (r) => (r.isMutatedLine ? <Icon name="check" className="check" /> : ''),
+      defaultHidden: true,
+    },
+    {
+      key: 'freightBilling',
+      label: 'Freight billing',
+      value: (r) => (r.freightBilling ? 'Yes' : ''),
+      render: (r) => (r.freightBilling ? <Icon name="check" className="check" /> : ''),
+      defaultHidden: true,
+    },
+    { key: 'deliveryDate', label: 'Delivery date', render: (r) => date(r.deliveryDate) },
+    { key: 'createdDateTime', label: 'Uploaded', render: (r) => dateTime(r.createdDateTime) },
+    { key: 'modifiedDateTime', label: 'Last update', render: (r) => dateTime(r.modifiedDateTime), defaultHidden: true },
+  ];
+
+  const orderColumns = [
+    { key: 'salesId', label: 'Sales order', render: (r) => <Link className="cell-link" to={soLink(r.salesId)}>{r.salesId}</Link> },
+    { key: 'customerAccount', label: 'Customer account' },
+    { key: 'customerName', label: 'Customer name' },
+    { key: 'status', label: 'Status', render: (r) => <StatusBadge value={r.status} /> },
+    { key: 'workflowStatus', label: 'Workflow', render: (r) => <StatusBadge value={r.workflowStatus} /> },
+    {
+      key: 'creditHoldId',
+      label: 'Credit',
+      value: (r) => (r.creditHoldId ? 'Credit hold' : ''),
+      render: (r) => (r.creditHoldId ? <StatusBadge value="Credit hold" /> : <span className="muted">—</span>),
+    },
+    { key: 'documentStatus', label: 'Document status' },
+    { key: 'site', label: 'Site' },
+    { key: 'warehouse', label: 'Warehouse' },
+    { key: 'channel', label: 'Channel', defaultHidden: true },
+    { key: 'orderType', label: 'Order type', defaultHidden: true },
+    { key: 'invoiceAccount', label: 'Invoice account', defaultHidden: true },
+    { key: 'requestedReceiptDate', label: 'Requested receipt', render: (r) => date(r.requestedReceiptDate), defaultHidden: true },
+    { key: 'totalAmount', label: 'Net amount', align: 'num', render: (r) => money(r.totalAmount) },
+    { key: 'createdDateTime', label: 'Created', render: (r) => dateTime(r.createdDateTime) },
+  ];
+
+  const tabs = [
+    { key: 'uploads', label: 'Upload list', count: buffer.data?.length },
+    { key: 'orders', label: 'Sales orders', count: orders.data?.length },
+  ];
+
+  return (
+    <>
+      <PageHeader
+        crumbs={[{ label: 'Sales' }]}
+        title="Uploads & sales orders"
+        subtitle="Your uploads and the sales orders D365 created from them."
+        actions={
+          <>
+            <button className="btn" onClick={() => downloadTemplate().catch(() => toast('Template could not be created', { tone: 'error' }))}>
+              <Icon name="download" size={15} /> Template
+            </button>
+            <button className="btn" onClick={reloadAll} disabled={buffer.loading || orders.loading}>
+              <Icon name="refresh" size={15} /> Refresh
+            </button>
+            <button className="btn btn-primary" onClick={() => setUploadOpen(true)}>
+              <Icon name="upload" size={15} /> Upload Excel
+            </button>
+          </>
+        }
+      />
+
+      <Tabs tabs={tabs} value={tab} onChange={(k) => setParams(k === 'orders' ? { tab: 'orders' } : {})} label="Upload list or sales orders" />
+
+      {tab === 'uploads' ? (
+        <section className="card">
+          <DataGrid
+            id="buffer"
+            columns={bufferColumns}
+            rows={bufferRows}
+            loading={buffer.loading}
+            error={buffer.error}
+            onRetry={buffer.reload}
+            rowKey={(r) => r.recId}
+            onRowClick={(r) => navigate(soLink(r.origSalesId))}
+            isRowClickable={(r) => Boolean(r.origSalesId)}
+            rowLabel={(r) => `Open sales order ${r.origSalesId}`}
+            searchPlaceholder="Search order ref., ticket, item, error"
+            exportName="Uploads"
+            toolbar={
+              <>
+                <FilterChips
+                  label="Filter by status"
+                  value={bufferFilter}
+                  onChange={setBufferFilter}
+                  options={[
+                    { key: 'all', label: 'All', count: bufferCounts.all },
+                    { key: BUFFER_STATUS.INSERTED, label: 'Waiting', count: bufferCounts[BUFFER_STATUS.INSERTED], tone: 'warning' },
+                    { key: BUFFER_STATUS.PROCESSED, label: 'Processed', count: bufferCounts[BUFFER_STATUS.PROCESSED], tone: 'success' },
+                    { key: BUFFER_STATUS.MUTATION_APPLIED, label: 'Mutation applied', count: bufferCounts[BUFFER_STATUS.MUTATION_APPLIED], tone: 'info' },
+                    { key: BUFFER_STATUS.ERROR, label: 'Error', count: bufferCounts[BUFFER_STATUS.ERROR], tone: 'danger' },
+                  ]}
+                />
+                {waiting && (
+                  <span className="live-pill" title="Refreshes every 10 seconds while rows are waiting">
+                    <span className="live-dot" /> Waiting for D365
+                  </span>
+                )}
+              </>
+            }
+            empty={
+              <EmptyState
+                icon="upload"
+                title={bufferFilter === 'all' ? 'No uploads yet' : 'No rows with this status'}
+                action={
+                  bufferFilter === 'all' && (
+                    <button className="btn btn-primary" onClick={() => setUploadOpen(true)}>
+                      <Icon name="upload" size={15} /> Upload Excel
+                    </button>
+                  )
+                }
+              >
+                {bufferFilter === 'all' ? 'Upload your sales lines from Excel to create sales orders in D365.' : 'Choose another status filter.'}
+              </EmptyState>
+            }
+          />
+        </section>
+      ) : (
+        <section className="card">
+          <DataGrid
+            id="orders"
+            columns={orderColumns}
+            rows={orderRows}
+            loading={orders.loading}
+            error={orders.error}
+            onRetry={orders.reload}
+            rowKey={(r) => r.salesId}
+            onRowClick={(r) => navigate(soLink(r.salesId))}
+            rowLabel={(r) => `Open sales order ${r.salesId}`}
+            searchPlaceholder="Search order, customer"
+            exportName="Sales orders"
+            toolbar={
+              <FilterChips
+                label="Filter orders"
+                value={orderFilter}
+                onChange={setOrderFilter}
+                options={[
+                  { key: 'all', label: 'All', count: orderCounts.all },
+                  { key: 'open', label: 'Open', count: orderCounts.open, tone: 'info' },
+                  { key: 'credit', label: 'Credit hold', count: orderCounts.credit, tone: 'warning' },
+                  { key: 'draft', label: 'Workflow draft', count: orderCounts.draft },
+                  { key: 'invoiced', label: 'Invoiced', count: orderCounts.invoiced, tone: 'success' },
+                ]}
+              />
+            }
+            empty={
+              <EmptyState icon="orders" title={orderFilter === 'all' ? 'No sales orders yet' : 'No orders match this filter'}>
+                {orderFilter === 'all' ? 'Sales orders appear here once D365 has processed your uploads.' : 'Choose another filter.'}
+              </EmptyState>
+            }
+          />
+        </section>
+      )}
+
+      {uploadOpen && <UploadDrawer onClose={() => setUploadOpen(false)} onUploaded={reloadAll} />}
+    </>
+  );
+}

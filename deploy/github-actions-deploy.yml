@@ -1,0 +1,77 @@
+# Copy this file to .github/workflows/deploy.yml in the repository to enable the pipeline.
+
+# Build, test and deploy to Azure Web App (Linux, Node 20) with OpenID Connect – no publish profile or secret in GitHub.
+#
+# One-time setup:
+#  1. Entra ID app registration (or user-assigned managed identity) with a federated credential for this repo/branch.
+#  2. Give it "Website Contributor" on the Web App.
+#  3. GitHub repo -> Settings -> Secrets and variables -> Actions:
+#       secrets:   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+#       variables: AZURE_WEBAPP_NAME
+#  4. Web App -> Configuration: app settings from README "Production settings" (FO_*, CLIENT_SECRET as Key Vault reference).
+#  5. Web App -> Authentication: Microsoft provider, "Require authentication".
+
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - name: Package (production dependencies only)
+        run: |
+          mkdir release
+          cp -r dist server shared package.json package-lock.json release/
+          cd release && npm ci --omit=dev --ignore-scripts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: release
+          retention-days: 7
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: release
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
+          package: release
+      - name: Smoke test
+        run: |
+          sleep 20
+          curl --fail --silent --retry 5 --retry-delay 10 "https://${{ vars.AZURE_WEBAPP_NAME }}.azurewebsites.net/api/health"

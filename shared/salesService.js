@@ -1,0 +1,134 @@
+// Business rules for the app. Runs on the server (with the D365 or mock repository)
+// and in the browser only for the demo preview. Every call takes the signed-in user
+// and only returns that user's data.
+
+import { badRequest, notFound, conflict } from './errors.js';
+import { MAX_UPLOAD_ROWS, validateUploadRow } from './uploadColumns.js';
+import { ORDER_STATUS, LINE_GROUP_STATUS } from './statuses.js';
+
+const OWNERSHIP_TTL_MS = 15_000;
+const MAX_PAGE_SIZE = 500;
+
+export function createSalesService(repo, { maxUploadRows = MAX_UPLOAD_ROWS } = {}) {
+  // Short cache of "which sales orders came from this user's uploads".
+  const ownership = new Map();
+
+  async function ownedOrderIds(user) {
+    const hit = ownership.get(user);
+    if (hit && Date.now() - hit.at < OWNERSHIP_TTL_MS) return hit.ids;
+    const ids = new Set(await repo.listBufferOrderIds(user));
+    ownership.set(user, { ids, at: Date.now() });
+    return ids;
+  }
+
+  async function assertOwnsOrder(user, salesId) {
+    if (typeof salesId !== 'string' || !salesId.trim() || salesId.length > 40) throw badRequest('Invalid sales order number');
+    let ids = await ownedOrderIds(user);
+    if (!ids.has(salesId)) {
+      ownership.delete(user); // the order may have been created a moment ago
+      ids = await ownedOrderIds(user);
+    }
+    // 404 rather than 403 so other users' order numbers are not confirmed.
+    if (!ids.has(salesId)) throw notFound(`Sales order ${salesId} was not found among your uploads`);
+  }
+
+  return {
+    async listBuffer(user) {
+      return repo.listBuffer(user);
+    },
+
+    /**
+     * @param {string} user
+     * @param {object[]} rows rows keyed by buffer field name
+     * @returns {Promise<{index:number, ok:boolean, error?:string, problems?:string[], record?:object}[]>}
+     */
+    async uploadRows(user, rows) {
+      if (!Array.isArray(rows) || rows.length === 0) throw badRequest('No rows to upload');
+      if (rows.length > maxUploadRows) throw badRequest(`A file can have at most ${maxUploadRows} rows`);
+
+      const results = new Array(rows.length);
+      const valid = [];
+      rows.forEach((row, index) => {
+        const { payload, problems } = validateUploadRow(row);
+        if (problems.length) results[index] = { index, ok: false, error: problems.join('; '), problems };
+        else valid.push({ index, payload });
+      });
+
+      if (valid.length) {
+        const inserted = await repo.insertBufferRows(
+          user,
+          valid.map((v) => v.payload)
+        );
+        inserted.forEach((r, i) => {
+          results[valid[i].index] = { index: valid[i].index, ...r };
+        });
+      }
+      ownership.delete(user);
+      return results;
+    },
+
+    async listOrders(user) {
+      // Always fresh: new orders appear as soon as D365 has processed an upload.
+      ownership.delete(user);
+      const ids = [...(await ownedOrderIds(user))];
+      if (!ids.length) return [];
+      const orders = await repo.listOrdersByIds(ids);
+      return orders.sort((a, b) => String(b.createdDateTime).localeCompare(String(a.createdDateTime)));
+    },
+
+    async getOrder(user, salesId) {
+      await assertOwnsOrder(user, salesId);
+      const order = await repo.getOrder(salesId);
+      if (!order) throw notFound(`Sales order ${salesId} was not found in D365`);
+      return order;
+    },
+
+    async getLines(user, salesId) {
+      await assertOwnsOrder(user, salesId);
+      return repo.getLines(salesId);
+    },
+
+    async getLineGroups(user, salesId) {
+      await assertOwnsOrder(user, salesId);
+      return repo.getLineGroups(salesId);
+    },
+
+    async getDiscounts(user, salesId) {
+      await assertOwnsOrder(user, salesId);
+      return repo.getDiscounts(salesId);
+    },
+
+    async cancelLineGroup(user, salesId, lineGroup) {
+      await assertOwnsOrder(user, salesId);
+      if (typeof lineGroup !== 'string' || !lineGroup.trim()) throw badRequest('Line group is required');
+      const [order, groups] = await Promise.all([repo.getOrder(salesId), repo.getLineGroups(salesId)]);
+      if (!order) throw notFound(`Sales order ${salesId} was not found in D365`);
+      if (order.status !== ORDER_STATUS.OPEN) throw conflict('Only open orders can have line groups cancelled');
+      const group = groups.find((g) => g.lineGroup === lineGroup);
+      if (!group) throw notFound(`Line group ${lineGroup} was not found on ${salesId}`);
+      if (group.status === LINE_GROUP_STATUS.CANCELLED) throw conflict(`Line group ${lineGroup} is already cancelled`);
+      return repo.cancelLineGroup(salesId, lineGroup);
+    },
+
+    async listSites() {
+      return repo.listSites();
+    },
+
+    async planAssortment({ site, warehouse, item, page = 0, pageSize = 100 }) {
+      if (!site || !warehouse) throw badRequest('Select a site and a warehouse first');
+      const p = Number(page);
+      const size = Number(pageSize);
+      if (!Number.isInteger(p) || p < 0) throw badRequest('Invalid page');
+      if (!Number.isInteger(size) || size < 1 || size > MAX_PAGE_SIZE) throw badRequest(`Page size must be 1-${MAX_PAGE_SIZE}`);
+      const clean = (v) => String(v).trim().slice(0, 20);
+      const res = await repo.queryPlanAssortment({
+        site: clean(site),
+        warehouse: clean(warehouse),
+        item: item ? clean(item) : '',
+        skip: p * size,
+        top: size,
+      });
+      return { ...res, page: p, pageSize: size };
+    },
+  };
+}

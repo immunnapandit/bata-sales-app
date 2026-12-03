@@ -1,0 +1,45 @@
+import { Router } from 'express';
+
+// Wraps async handlers so rejected promises reach the error handler.
+const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+export function apiRouter(service) {
+  const r = Router();
+  const user = (req) => req.user.email;
+
+  r.get('/me', (req, res) => res.json({ email: req.user.email, name: req.user.name }));
+
+  // ----- uploads (Sales line group buffer) -----
+  r.get('/buffer', h(async (req, res) => res.json(await service.listBuffer(user(req)))));
+  r.post(
+    '/buffer',
+    h(async (req, res) => {
+      const results = await service.uploadRows(user(req), req.body?.rows);
+      const inserted = results.filter((x) => x.ok).length;
+      res.json({ inserted, failed: results.length - inserted, results });
+    })
+  );
+
+  // ----- sales orders -----
+  r.get('/sales-orders', h(async (req, res) => res.json(await service.listOrders(user(req)))));
+  r.get('/sales-orders/:id', h(async (req, res) => res.json(await service.getOrder(user(req), req.params.id))));
+  r.get('/sales-orders/:id/lines', h(async (req, res) => res.json(await service.getLines(user(req), req.params.id))));
+  r.get('/sales-orders/:id/line-groups', h(async (req, res) => res.json(await service.getLineGroups(user(req), req.params.id))));
+  r.get('/sales-orders/:id/discounts', h(async (req, res) => res.json(await service.getDiscounts(user(req), req.params.id))));
+  r.post(
+    '/sales-orders/:id/line-groups/:lineGroup/cancel',
+    h(async (req, res) => res.json(await service.cancelLineGroup(user(req), req.params.id, req.params.lineGroup)))
+  );
+
+  // ----- inventory -----
+  r.get('/inventory/sites', h(async (_req, res) => res.json(await service.listSites())));
+  r.get(
+    '/inventory/plan-assortment',
+    h(async (req, res) => {
+      const { site, warehouse, item, page, pageSize } = req.query;
+      res.json(await service.planAssortment({ site, warehouse, item, page: page ?? 0, pageSize: pageSize ?? 100 }));
+    })
+  );
+
+  return r;
+}
