@@ -131,6 +131,17 @@ describe('D365 client', () => {
     expect(calls.find((c) => c.includes('/data/'))).toMatch(/cross-company=true/);
   });
 
+  it('reports throttling clearly instead of waiting a long Retry-After', async () => {
+    const fetchImpl = vi.fn(async (url) =>
+      String(url).includes('login.')
+        ? tokenResponse()
+        : new Response('<Error><Message>high resource utilization</Message></Error>', { status: 429, headers: { 'retry-after': '60' } })
+    );
+    const client = createD365Client({ url: 'https://fo.test', tenantId: 't', clientId: 'c', clientSecret: 's', fetchImpl });
+    await expect(client.getPage('Things', {})).rejects.toMatchObject({ status: 503, code: 'D365_BUSY' });
+    expect(fetchImpl.mock.calls.filter(([u]) => String(u).includes('/data/'))).toHaveLength(1);
+  });
+
   it('turns D365 errors into readable messages', async () => {
     const fetchImpl = vi.fn(async (url) =>
       String(url).includes('login.')

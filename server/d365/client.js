@@ -7,6 +7,7 @@
 import { AppError } from '../../shared/errors.js';
 
 const RETRY_STATUS = new Set([429, 502, 503, 504]);
+const MAX_RETRY_WAIT_MS = 10_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class D365Error extends AppError {
@@ -88,13 +89,16 @@ export function createD365Client({ url, tenantId, clientId, clientSecret, timeou
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (err) {
-        const retryable = method === 'GET' && attempt < maxRetries;
+        // A timeout is not retried: D365 was too slow once already, and retrying would make
+        // the user wait several minutes before seeing a clear error.
+        const timedOut = err.name === 'TimeoutError';
+        const retryable = method === 'GET' && !timedOut && attempt < maxRetries;
         logger?.warn('d365 network error', { method, path: pathOrUrl.split('?')[0], attempt, error: err.name });
         if (retryable) {
           await sleep(500 * 2 ** attempt);
           continue;
         }
-        throw new AppError(504, 'D365_UNREACHABLE', err.name === 'TimeoutError' ? 'D365 did not answer in time' : 'Could not reach D365');
+        throw new AppError(504, 'D365_UNREACHABLE', timedOut ? 'D365 did not answer in time. The D365 environment may be starting up, stopped or busy.' : 'Could not reach D365. Check that the D365 environment is running and reachable from this computer.');
       }
 
       logger?.debug('d365 call', { method, path: pathOrUrl.split('?')[0], status: res.status, ms: Date.now() - started });
@@ -104,10 +108,22 @@ export function createD365Client({ url, tenantId, clientId, clientSecret, timeou
         await getToken(true);
         continue;
       }
-      if (RETRY_STATUS.has(res.status) && attempt < maxRetries) {
+      if (RETRY_STATUS.has(res.status)) {
         const retryAfter = Number(res.headers.get('retry-after'));
-        await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 500 * 2 ** attempt);
-        continue;
+        const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 500 * 2 ** attempt;
+        // Only wait when the wait is short; otherwise the user would stare at a spinner.
+        if (attempt < maxRetries && waitMs <= MAX_RETRY_WAIT_MS) {
+          await sleep(waitMs);
+          continue;
+        }
+        if (res.status === 429 || res.status === 503) {
+          logger?.warn('d365 busy', { method, path: pathOrUrl.split('?')[0], status: res.status, retryAfter });
+          throw new AppError(
+            503,
+            'D365_BUSY',
+            'D365 is busy right now (resource throttling) and refused the request. Wait a minute and try again.',
+          );
+        }
       }
       if (!res.ok) {
         const json = await res.json().catch(() => null);

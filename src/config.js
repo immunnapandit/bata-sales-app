@@ -8,7 +8,7 @@ export const config = {
   company: env.VITE_COMPANY || '500',
   workspace: env.VITE_WORKSPACE || 'BATA',
   environmentLabel: env.VITE_ENV_LABEL || '',
-  requestTimeoutMs: 45_000,
+  requestTimeoutMs: 60_000,
   planAssortmentPageSize: 100,
   features: {
     // Manager mentioned the Cancel Line Group action – confirm before go-live.

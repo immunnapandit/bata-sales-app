@@ -12,7 +12,7 @@ import { exportRows } from '../lib/excel';
  *   value?(row)       – value used for search / sort / totals / export (default row[key])
  *   align?: 'num'
  *   sortable?: false
- *   total?: true, formatTotal?(n)
+ *   total?: true, formatTotal?(n), totalValue?(row) – value counted in the total (default value)
  *   defaultHidden?: true
  * }]
  * isRowClickable?(row) – limit which rows open on click
@@ -241,7 +241,7 @@ export default function DataGrid({
                   {visibleCols.map((c, idx) => (
                     <td key={c.key} className={c.align === 'num' ? 'num' : ''}>
                       {c.total
-                        ? (c.formatTotal || ((v) => v.toFixed(2)))(filtered.reduce((a, r) => a + (Number(valueOf(c, r)) || 0), 0))
+                        ? (c.formatTotal || ((v) => v.toFixed(2)))(filtered.reduce((a, r) => a + (Number(c.totalValue ? c.totalValue(r) : valueOf(c, r)) || 0), 0))
                         : idx === 0
                         ? 'Total'
                         : ''}

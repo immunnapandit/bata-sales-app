@@ -13,6 +13,9 @@ import { date, dateTime, money, qty, yesNo } from '../format';
 const TABS = ['lines', 'header', 'groups', 'discount'];
 const BACK = [{ label: 'Sales', to: '/sales' }, { label: 'Sales orders', to: '/sales?tab=orders' }];
 
+// Cancelled lines stay visible but do not count in the totals, matching the summary above the grid.
+const activeOnly = (key) => (r) => (r.lineStatus === ORDER_STATUS.CANCELLED ? 0 : r[key]);
+
 export default function SalesOrderDetail() {
   const { salesId } = useParams();
   const toast = useToast();
@@ -104,12 +107,12 @@ export default function SalesOrderDetail() {
     { key: 'assortmentType', label: 'Assortment type' },
     { key: 'salesCategory', label: 'Sales category', defaultHidden: true },
     { key: 'lineStatus', label: 'Line status', render: (r) => <StatusBadge value={r.lineStatus} /> },
-    { key: 'qty', label: 'Quantity', align: 'num', render: (r) => qty(r.qty), total: true, formatTotal: qty },
+    { key: 'qty', label: 'Quantity', align: 'num', render: (r) => qty(r.qty), total: true, formatTotal: qty, totalValue: activeOnly('qty') },
     { key: 'unit', label: 'Unit' },
     { key: 'deliveryType', label: 'Delivery type', defaultHidden: true },
     { key: 'unitPrice', label: 'Unit price', align: 'num', render: (r) => money(r.unitPrice) },
     { key: 'discount', label: 'Discount', align: 'num', render: (r) => money(r.discount) },
-    { key: 'netAmount', label: 'Net amount', align: 'num', render: (r) => money(r.netAmount), total: true, formatTotal: money },
+    { key: 'netAmount', label: 'Net amount', align: 'num', render: (r) => money(r.netAmount), total: true, formatTotal: money, totalValue: activeOnly('netAmount') },
     {
       key: 'lineGroup',
       label: 'Line group',
