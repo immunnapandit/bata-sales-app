@@ -2,27 +2,29 @@ import { describe, it, expect, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../server/app.js';
 import { readConfig } from '../server/config.js';
-import { createMockRepo } from '../shared/mockRepo.js';
+import { createFakeRepo, ALICE, BOB } from './support/fakeRepo.js';
 import { identity } from '../server/middleware/identity.js';
 import { createD365Client, buildQuery, odataString } from '../server/d365/client.js';
 import { mapHeader, mapBuffer } from '../server/d365/mappers.js';
 
-const baseConfig = readConfig({ NODE_ENV: 'test', DATA_SOURCE: 'mock', AUTH_MODE: 'easyauth', DIST_DIR: '/nonexistent' });
-const makeApp = (cfg = baseConfig) => createApp({ config: cfg, repo: createMockRepo({ processingDelayMs: 60_000 }) }).app;
-const asUser = (req, email = 'demo.sales@bata.com') => req.set('x-ms-client-principal-name', email);
+const D365 = { FO_URL: 'https://fo.test', TENANT_ID: 't', CLIENT_ID: 'c', CLIENT_SECRET: 's' };
+const baseConfig = readConfig({ NODE_ENV: 'test', AUTH_MODE: 'easyauth', DIST_DIR: '/nonexistent', ...D365 });
+const makeApp = (cfg = baseConfig) => createApp({ config: cfg, repo: createFakeRepo() }).app;
+const asUser = (req, email = ALICE) => req.set('x-ms-client-principal-name', email);
 
 describe('config', () => {
   it('refuses dev auth in production', () => {
-    expect(() => readConfig({ NODE_ENV: 'production', AUTH_MODE: 'dev' })).toThrow(/not allowed/);
+    expect(() => readConfig({ NODE_ENV: 'production', AUTH_MODE: 'dev', DEV_USER: 'a@b.c', ...D365 })).toThrow(/not allowed/);
   });
-  it('requires D365 settings for the d365 data source', () => {
-    expect(() => readConfig({ DATA_SOURCE: 'd365' })).toThrow(/FO_URL/);
-    expect(() =>
-      readConfig({ DATA_SOURCE: 'd365', FO_URL: 'http://x', TENANT_ID: 't', CLIENT_ID: 'c', CLIENT_SECRET: 's' })
-    ).toThrow(/https/);
+  it('requires the D365 connection settings', () => {
+    expect(() => readConfig({ AUTH_MODE: 'easyauth' })).toThrow(/FO_URL, TENANT_ID, CLIENT_ID, CLIENT_SECRET/);
+    expect(() => readConfig({ AUTH_MODE: 'easyauth', ...D365, FO_URL: 'http://x' })).toThrow(/https/);
+  });
+  it('dev sign-in needs DEV_USER', () => {
+    expect(() => readConfig({ AUTH_MODE: 'dev', ...D365 })).toThrow(/DEV_USER/);
   });
   it('defaults to easyauth in production', () => {
-    expect(readConfig({ NODE_ENV: 'production' }).authMode).toBe('easyauth');
+    expect(readConfig({ NODE_ENV: 'production', ...D365 }).authMode).toBe('easyauth');
   });
 });
 
@@ -43,16 +45,19 @@ describe('HTTP API', () => {
   it('returns only the signed-in user’s rows', async () => {
     const res = await asUser(request(makeApp()).get('/api/buffer'));
     expect(res.status).toBe(200);
-    expect(res.body.every((r) => r.submittedBy === 'demo.sales@bata.com')).toBe(true);
+    expect(res.body).toHaveLength(3);
+    expect(res.body.every((r) => r.submittedBy === ALICE)).toBe(true);
     expect(res.headers['cache-control']).toBe('no-store');
   });
 
   it('hides another user’s order', async () => {
     const app = makeApp();
-    const other = await asUser(request(app).get('/api/sales-orders'), 'other.user@bata.com');
-    const id = other.body[0].salesId;
-    const res = await asUser(request(app).get(`/api/sales-orders/${id}`));
+    const bobs = await asUser(request(app).get('/api/sales-orders'), BOB);
+    expect(bobs.body.map((o) => o.salesId)).toEqual(['SO-B1']);
+    const res = await asUser(request(app).get('/api/sales-orders/SO-B1'));
     expect(res.status).toBe(404);
+    const mine = await asUser(request(app).get('/api/sales-orders/SO-A1'));
+    expect(mine.status).toBe(200);
   });
 
   it('upload ignores any user name sent by the browser', async () => {
@@ -63,7 +68,7 @@ describe('HTTP API', () => {
     );
     expect(res.status).toBe(200);
     expect(res.body.inserted).toBe(1);
-    expect(res.body.results[0].record.submittedBy).toBe('demo.sales@bata.com');
+    expect(res.body.results[0].record.submittedBy).toBe(ALICE);
   });
 
   it('answers bad JSON and unknown routes with clean errors', async () => {

@@ -1,11 +1,9 @@
 import { lazy, Suspense } from 'react';
 import { HashRouter, Navigate, Route, Routes, Link } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthContext';
-import { config } from './config';
 import Layout from './components/Layout';
 import { EmptyState, ErrorBoundary, ErrorMessage, Spinner, ToastProvider } from './components/ui/feedback';
 
-const Login = lazy(() => import('./pages/Login'));
 const SalesWorkspace = lazy(() => import('./pages/SalesWorkspace'));
 const SalesOrderDetail = lazy(() => import('./pages/SalesOrderDetail'));
 const PlanAssortment = lazy(() => import('./pages/PlanAssortment'));
@@ -21,7 +19,6 @@ function RequireAuth({ children }) {
     );
   }
   if (!user) {
-    if (config.demoMode) return <Navigate to="/login" replace />;
     return (
       <div className="page-error">
         <EmptyState icon="user" title="You are not signed in">
@@ -49,7 +46,6 @@ export default function App() {
           <HashRouter>
             <Suspense fallback={<Spinner />}>
               <Routes>
-                {config.demoMode && <Route path="/login" element={<Login />} />}
                 <Route
                   element={
                     <RequireAuth>

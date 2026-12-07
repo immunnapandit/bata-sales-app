@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { config } from '../config';
 import { api } from '../api';
-import { getDemoUser, setDemoUser } from './demoSession';
 
+// Sign-in itself is done by Azure App Service authentication before the app loads.
+// Here we only ask the server who the signed-in user is.
 const AuthContext = createContext(null);
 
 const nameFromEmail = (email) =>
@@ -14,8 +15,8 @@ const nameFromEmail = (email) =>
     .join(' ');
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(config.demoMode ? getDemoUser() : null);
-  const [status, setStatus] = useState(config.demoMode ? 'ready' : 'loading'); // loading | ready | error
+  const [user, setUser] = useState(null);
+  const [status, setStatus] = useState('loading'); // loading | ready | error
   const [error, setError] = useState(null);
 
   const loadMe = useCallback(async () => {
@@ -32,27 +33,16 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    if (!config.demoMode) loadMe();
+    loadMe();
   }, [loadMe]);
 
-  const demoLogin = useCallback((email) => {
-    const u = { email: email.trim().toLowerCase(), name: nameFromEmail(email.trim()) };
-    setDemoUser(u);
-    setUser(u);
-  }, []);
-
   const logout = useCallback(() => {
-    if (config.demoMode) {
-      setDemoUser(null);
-      setUser(null);
-      return;
-    }
     if (config.authMode === 'easyauth') window.location.assign('/.auth/logout?post_logout_redirect_uri=/');
   }, []);
 
   const value = useMemo(
-    () => ({ user, status, error, retry: loadMe, demoLogin, logout, canLogout: config.demoMode || config.authMode === 'easyauth' }),
-    [user, status, error, loadMe, demoLogin, logout]
+    () => ({ user, status, error, retry: loadMe, logout, canLogout: config.authMode === 'easyauth' }),
+    [user, status, error, loadMe, logout]
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

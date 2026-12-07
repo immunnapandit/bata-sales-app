@@ -1,6 +1,5 @@
-// Business rules for the app. Runs on the server (with the D365 or mock repository)
-// and in the browser only for the demo preview. Every call takes the signed-in user
-// and only returns that user's data.
+// Business rules for the app. Runs on the server on top of the D365 repository.
+// Every call takes the signed-in user and only returns that user's data.
 
 import { badRequest, notFound, conflict } from './errors.js';
 import { MAX_UPLOAD_ROWS, validateUploadRow } from './uploadColumns.js';

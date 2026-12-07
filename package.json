@@ -1,7 +1,7 @@
 {
   "name": "bata-sales-app",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "Sales order app for Bata sales users on top of D365 Finance & Operations",
   "scripts": {
@@ -9,7 +9,6 @@
     "dev:web": "vite",
     "dev:server": "node --watch-path=server --watch-path=shared server/index.js",
     "build": "vite build",
-    "build:preview": "vite build --mode preview",
     "start": "node server/index.js",
     "test": "vitest run",
     "lint": "eslint .",
@@ -35,7 +34,6 @@
     "globals": "^17.15.0",
     "supertest": "^7.3.2",
     "vite": "^6.4.6",
-    "vite-plugin-singlefile": "^2.3.4",
     "vitest": "^5.1.2"
   },
   "engines": {

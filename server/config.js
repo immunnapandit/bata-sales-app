@@ -28,9 +28,8 @@ export function readConfig(env = process.env) {
     nodeEnv,
     isProd,
     port: Number(env.PORT || 3001),
-    dataSource: oneOf('DATA_SOURCE', env.DATA_SOURCE || 'mock', ['mock', 'd365']),
     authMode: oneOf('AUTH_MODE', env.AUTH_MODE || (isProd ? 'easyauth' : 'dev'), ['easyauth', 'dev']),
-    devUser: (env.DEV_USER || 'demo.sales@bata.com').toLowerCase(),
+    devUser: (env.DEV_USER || '').toLowerCase(),
     logLevel: env.LOG_LEVEL || (isProd ? 'info' : 'debug'),
     rateLimitPerMinute: Number(env.RATE_LIMIT_PER_MINUTE || 300),
     d365: {
@@ -59,13 +58,19 @@ export function readConfig(env = process.env) {
   if (cfg.isProd && cfg.authMode === 'dev') {
     throw new Error('AUTH_MODE=dev is not allowed when NODE_ENV=production');
   }
-  if (cfg.dataSource === 'd365') {
-    const missing = ['FO_URL', 'TENANT_ID', 'CLIENT_ID', 'CLIENT_SECRET'].filter(
-      (k) => !(k === 'FO_URL' ? cfg.d365.url : cfg.d365[{ TENANT_ID: 'tenantId', CLIENT_ID: 'clientId', CLIENT_SECRET: 'clientSecret' }[k]])
-    );
-    if (missing.length) throw new Error(`DATA_SOURCE=d365 needs: ${missing.join(', ')}`);
-    if (!/^https:\/\//.test(cfg.d365.url)) throw new Error('FO_URL must start with https://');
+  if (cfg.authMode === 'dev' && !cfg.devUser) {
+    throw new Error('AUTH_MODE=dev needs DEV_USER (your email) for local testing');
   }
+  const missing = [
+    ['FO_URL', cfg.d365.url],
+    ['TENANT_ID', cfg.d365.tenantId],
+    ['CLIENT_ID', cfg.d365.clientId],
+    ['CLIENT_SECRET', cfg.d365.clientSecret],
+  ]
+    .filter(([, value]) => !value)
+    .map(([name]) => name);
+  if (missing.length) throw new Error(`D365 connection settings missing in .env: ${missing.join(', ')}`);
+  if (!/^https:\/\//.test(cfg.d365.url)) throw new Error('FO_URL must start with https://');
   if (!Number.isInteger(cfg.port) || cfg.port <= 0) throw new Error('PORT must be a positive number');
   return cfg;
 }

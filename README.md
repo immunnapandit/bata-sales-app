@@ -1,5 +1,7 @@
 # Sales Order Hub – Bata (Phase 1)
 
+EY colours: EY Yellow `#FFE600`, EY Dark Grey `#2E2E38` and greys from the same family (`src/styles.css`).
+
 Web app for Bata sales users to run their part of the D365 F&O sales cycle without a D365 licence:
 upload sales lines from Excel, follow each row until D365 creates the sales order, and review the
 order, its line groups (with size matrix) and discounts. Plus a read-only plan assortment (on-hand) view.
@@ -48,14 +50,15 @@ copy .env.example .env        # Windows (macOS/Linux: cp)
 npm run dev                   # server on :3001 + web on http://localhost:5173
 ```
 
-With the defaults (`DATA_SOURCE=mock`, `AUTH_MODE=dev`) it runs on sample data and you are signed in as
-`DEV_USER`. Set `DEV_USER=other.user@bata.com` to see that each user only sees their own data.
+The app has no sample data: it always reads from D365. Before the first run, fill the D365
+connection in `.env` (below); the server stops with a clear message if anything is missing.
+With `AUTH_MODE=dev` you are signed in locally as `DEV_USER`.
 
-### Connect to D365
+### D365 connection
 
 1. App registration in Entra ID with a client secret; add its client ID in F&O under
    **System administration → Microsoft Entra ID applications**, mapped to a user with the right roles.
-2. In `.env`: `DATA_SOURCE=d365`, `FO_URL`, `FO_COMPANY`, `TENANT_ID`, `CLIENT_ID`, `CLIENT_SECRET`.
+2. In `.env`: `FO_URL`, `FO_COMPANY`, `TENANT_ID`, `CLIENT_ID`, `CLIENT_SECRET`.
 3. Check entity names (`ENTITY_*`) and field names in `server/d365/mappers.js` – everything marked
    `TODO(verify)` must be confirmed on the dev VM.
 
@@ -64,12 +67,11 @@ With the defaults (`DATA_SOURCE=mock`, `AUTH_MODE=dev`) it runs on sample data a
 | | |
 |---|---|
 | `npm run dev` | server (auto-restart) + Vite dev server |
-| `npm test` | unit + API tests (Vitest, Supertest) |
+| `npm test` | unit + API tests (Vitest, Supertest; use a small test-only data set in `tests/support`) |
 | `npm run lint` | ESLint |
 | `npm run check` | lint + test + build |
 | `npm run build` | production bundle in `dist/` |
 | `npm start` | serve `dist/` and `/api` (production) |
-| `npm run build:preview` | one self-contained HTML file in demo mode (`dist-preview/`) |
 
 ## Deploy (Azure Web App, Linux, Node 20)
 
@@ -81,7 +83,6 @@ top of the file). Startup command: `node server/index.js`.
 | Setting | Value |
 |---|---|
 | `NODE_ENV` | `production` |
-| `DATA_SOURCE` | `d365` |
 | `AUTH_MODE` | `easyauth` |
 | `FO_URL`, `FO_COMPANY`, `TENANT_ID`, `CLIENT_ID` | from the app registration |
 | `CLIENT_SECRET` | Key Vault reference, not plain text |
@@ -106,7 +107,6 @@ authentication off, anyone could send the identity header. The server refuses `A
 shared/                 used by server and browser
   uploadColumns.js      Excel columns + row validation
   salesService.js       business rules: user scope, ownership, upload, cancel, paging
-  mockRepo.js           sample-data repository (local dev, tests, demo)
 server/
   index.js              start-up: settings, data source, HTTP server
   app.js                Express app: security, logging, rate limit, routes, errors, static files
@@ -114,11 +114,11 @@ server/
   middleware/identity.js  user from Azure App Service authentication
   routes/api.js         REST endpoints
   d365/client.js        OData client: token, retry, timeout, paging
-  d365/repo.js          D365 repository (same interface as mockRepo)
+  d365/repo.js          D365 repository – the app's only data source
   d365/mappers.js       D365 field names -> app model
 src/
-  api/                  fetch wrapper + API (live, or demo in the browser)
+  api/                  fetch wrapper + API calls to the server
   components/           layout, data grid, upload drawer, UI kit
-  pages/                Uploads & orders, Sales order, Plan assortment, Login (demo only)
-tests/                  Vitest tests
+  pages/                Uploads & orders, Sales order, Plan assortment
+tests/                  Vitest tests (tests/support/fakeRepo.js = test-only data)
 ```

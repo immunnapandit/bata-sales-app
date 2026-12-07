@@ -1,4 +1,4 @@
-// Repository backed by D365 F&O OData. Same interface as shared/mockRepo.js.
+// Repository backed by D365 F&O OData. All data the app shows comes from here.
 
 import { notImplemented } from '../../shared/errors.js';
 import { odataString } from './client.js';

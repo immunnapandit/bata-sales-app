@@ -43,11 +43,7 @@ export default function Layout() {
         <span className="env-pill">
           {config.workspace} · {config.company}
         </span>
-        {config.demoMode ? (
-          <span className="env-pill demo">DEMO DATA</span>
-        ) : (
-          config.environmentLabel && <span className="env-pill">{config.environmentLabel}</span>
-        )}
+        {config.environmentLabel && <span className="env-pill">{config.environmentLabel}</span>}
         <div className="topbar-spacer" />
         <div className="user-menu">
           <div className="user-name">

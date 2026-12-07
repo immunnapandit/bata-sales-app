@@ -1,5 +1,5 @@
 // Express app factory – kept separate from index.js so tests can create it
-// with a mock repository and no network.
+// with an in-memory repository and no network.
 
 import express from 'express';
 import fs from 'node:fs';
@@ -60,7 +60,7 @@ export function createApp({ config, repo, logger = silentLogger, version = 'dev'
     next();
   });
 
-  app.get('/api/health', (_req, res) => res.json({ status: 'ok', version, dataSource: config.dataSource }));
+  app.get('/api/health', (_req, res) => res.json({ status: 'ok', version }));
 
   app.use(
     '/api',

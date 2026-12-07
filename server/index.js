@@ -1,5 +1,5 @@
 // Entry point: node server/index.js  (or npm start)
-// Reads .env, checks settings, picks the data source and starts the HTTP server.
+// Reads .env, checks settings, connects the D365 repository and starts the HTTP server.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +9,6 @@ import { createLogger } from './lib/logger.js';
 import { createApp } from './app.js';
 import { createD365Client } from './d365/client.js';
 import { createD365Repo } from './d365/repo.js';
-import { createMockRepo } from '../shared/mockRepo.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.chdir(root);
@@ -26,10 +25,7 @@ try {
 const logger = createLogger(config.logLevel);
 const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
-const repo =
-  config.dataSource === 'd365'
-    ? createD365Repo(createD365Client({ ...config.d365, logger }), config.d365, logger)
-    : createMockRepo();
+const repo = createD365Repo(createD365Client({ ...config.d365, logger }), config.d365, logger);
 
 const { app } = createApp({ config, repo, logger, version });
 
@@ -37,7 +33,7 @@ const server = app.listen(config.port, () => {
   logger.info('server started', {
     port: config.port,
     env: config.nodeEnv,
-    dataSource: config.dataSource,
+    d365: config.d365.url,
     authMode: config.authMode,
     version,
   });

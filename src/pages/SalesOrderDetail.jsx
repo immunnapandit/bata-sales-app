@@ -309,7 +309,9 @@ export default function SalesOrderDetail() {
                     <StatusBadge value={g.status} />
                   </span>
                   <span className="lg-sub">
-                    {g.warehouse} · {qty(g.totalQty)} prs · {g.noOfCartons} carton{g.noOfCartons === 1 ? '' : 's'}
+                    {[g.warehouse, `${qty(g.totalQty)} prs`, g.noOfCartons ? `${g.noOfCartons} carton${g.noOfCartons === 1 ? '' : 's'}` : '']
+                      .filter(Boolean)
+                      .join(' · ')}
                   </span>
                 </button>
               ))}

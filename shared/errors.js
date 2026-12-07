@@ -1,4 +1,4 @@
-// Error type shared by the server and the browser demo mode.
+// Error type used by the server and the business rules.
 export class AppError extends Error {
   /**
    * @param {number} status HTTP status to return

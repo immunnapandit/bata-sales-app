@@ -2,8 +2,6 @@
 const env = import.meta.env;
 
 export const config = {
-  /** Demo mode: the whole app runs in the browser on sample data (used for the preview build). */
-  demoMode: env.VITE_DEMO_MODE === 'true',
   apiBase: env.VITE_API_BASE || '/api',
   /** easyauth: sign-in handled by Azure App Service; dev: the local server signs everyone in as DEV_USER. */
   authMode: env.VITE_AUTH_MODE || 'easyauth',
