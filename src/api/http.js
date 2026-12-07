@@ -54,6 +54,13 @@ export async function request(path, { method = 'GET', body, signal, query } = {}
   if (!res.ok) {
     if (res.status === 401) onUnauthorized();
     const e = data?.error;
+    // No JSON error from our server: the request never reached it (server stopped or crashed at start-up).
+    if (!e && res.status >= 500) {
+      throw new ApiError('The app server is not reachable. Check that it is running and look at its terminal for a start-up error (for example missing D365 settings in .env).', {
+        status: res.status,
+        code: 'SERVER_UNREACHABLE',
+      });
+    }
     throw new ApiError(e?.message || `Request failed (${res.status})`, {
       status: res.status,
       code: e?.code,

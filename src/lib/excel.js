@@ -65,10 +65,22 @@ export async function readUploadFile(file) {
 
 export async function downloadTemplate() {
   const XLSX = await loadXlsx();
-  const ws = XLSX.utils.aoa_to_sheet([
-    UPLOAD_COLUMNS.map((c) => c.header),
-    ['SO26-001', 'C00125794', '8306410', 16, 'Wholesale Assortment', 'W', 'JAM', 'JAM-GT', '06069-GT-1', '2026-12-15', 1, '', '000687145', 'Trans001', ''],
-  ]);
+  // One example row; values are only a guide for the format.
+  const example = {
+    SalesId: 'SO26-001',
+    CustAccount: 'C00125794',
+    ItemId: '8306410',
+    SalesQty: 16,
+    AssortmentType: 'Wholesale Assortment',
+    Channel: 'W',
+    Site: 'JAM',
+    Warehouse: 'JAM-GT',
+    Location: '06069-GT-1',
+    DeliveryDate: '2026-12-15',
+    NoOfCartons: 1,
+    TransporterId: 'Trans001',
+  };
+  const ws = XLSX.utils.aoa_to_sheet([UPLOAD_COLUMNS.map((c) => c.header), UPLOAD_COLUMNS.map((c) => example[c.field] ?? '')]);
   ws['!cols'] = UPLOAD_COLUMNS.map((c) => ({ wch: Math.max(14, c.header.length + 2) }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Sales lines');

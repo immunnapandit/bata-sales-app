@@ -22,13 +22,24 @@ export default function SalesOrderDetail() {
 
   const order = useAsync(
     async (signal) => {
+      // Header and lines come from standard entities and are required.
+      // Line groups and discounts come from Bata entities: if one is not available yet,
+      // only that tab shows the problem instead of the whole page failing.
+      const optional = (p) => p.then((value) => ({ value }), (error) => (signal.aborted ? Promise.reject(error) : { error }));
       const [header, lines, groups, discount] = await Promise.all([
         api.getOrder(salesId, signal),
         api.getLines(salesId, signal),
-        api.getLineGroups(salesId, signal),
-        api.getDiscounts(salesId, signal),
+        optional(api.getLineGroups(salesId, signal)),
+        optional(api.getDiscounts(salesId, signal)),
       ]);
-      return { header, lines, groups, discount };
+      return {
+        header,
+        lines,
+        groups: groups.value ?? [],
+        groupsError: groups.error ?? null,
+        discount: discount.value ?? { summary: {}, lines: [] },
+        discountError: discount.error ?? null,
+      };
     },
     [salesId]
   );
@@ -294,7 +305,14 @@ export default function SalesOrderDetail() {
         </Card>
       )}
 
+      {tab === 'groups' && d.groupsError && (
+        <Card>
+          <ErrorMessage error={{ ...d.groupsError, message: `Line groups could not be loaded: ${d.groupsError.message}` }} onRetry={order.reload} compact />
+        </Card>
+      )}
+
       {tab === 'groups' &&
+        !d.groupsError &&
         (d.groups.length === 0 ? (
           <Card>
             <EmptyState icon="tag" title="No line groups on this order" />
@@ -401,7 +419,13 @@ export default function SalesOrderDetail() {
           </div>
         ))}
 
-      {tab === 'discount' && (
+      {tab === 'discount' && d.discountError && (
+        <Card>
+          <ErrorMessage error={{ ...d.discountError, message: `Discount details could not be loaded: ${d.discountError.message}` }} onRetry={order.reload} compact />
+        </Card>
+      )}
+
+      {tab === 'discount' && !d.discountError && (
         <>
           <section className="card" style={{ marginBottom: 16 }}>
             <div className="money-tiles">

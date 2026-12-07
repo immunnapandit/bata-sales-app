@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { validateUploadRow } from '../shared/uploadColumns.js';
 import { mapSheetRows, toIsoDate } from '../src/lib/excel.js';
 
-const good = { SalesOrder: 'SO26-1', CustAccount: 'C1', ItemId: 'I1', Qty: 16, InventSiteId: 'JAM', InventLocationId: 'JAM-GT' };
+const good = { SalesId: 'SO26-1', CustAccount: 'C1', ItemId: 'I1', SalesQty: 16, Site: 'JAM', Warehouse: 'JAM-GT' };
 
 describe('validateUploadRow', () => {
   it('accepts a complete row and keeps only known fields', () => {
@@ -18,19 +18,19 @@ describe('validateUploadRow', () => {
   });
 
   it('rejects bad numbers, negative cartons and non-integers', () => {
-    expect(validateUploadRow({ ...good, Qty: 'abc' }).problems).toContain('Quantity must be a number');
-    expect(validateUploadRow({ ...good, Qty: 0 }).problems).toContain('Quantity must be more than 0');
+    expect(validateUploadRow({ ...good, SalesQty: 'abc' }).problems).toContain('Quantity must be a number');
+    expect(validateUploadRow({ ...good, SalesQty: 0 }).problems).toContain('Quantity must be more than 0');
     expect(validateUploadRow({ ...good, NoOfCartons: -1 }).problems).toContain('No of cartons cannot be negative');
     expect(validateUploadRow({ ...good, NoOfCartons: 1.5 }).problems).toContain('No of cartons must be a whole number');
   });
 
   it('accepts numbers written with thousands separators', () => {
-    expect(validateUploadRow({ ...good, Qty: '1,200' }).payload.Qty).toBe(1200);
+    expect(validateUploadRow({ ...good, SalesQty: '1,200' }).payload.SalesQty).toBe(1200);
   });
 
   it('rejects impossible dates and over-long text', () => {
     expect(validateUploadRow({ ...good, DeliveryDate: '2026-02-30' }).problems[0]).toMatch(/valid date/);
-    expect(validateUploadRow({ ...good, SalesOrder: 'x'.repeat(21) }).problems[0]).toMatch(/longer than 20/);
+    expect(validateUploadRow({ ...good, SalesId: 'x'.repeat(21) }).problems[0]).toMatch(/longer than 20/);
   });
 
   it('handles junk input', () => {
@@ -52,6 +52,6 @@ describe('Excel mapping', () => {
     expect(res.missingColumns).toEqual(['Warehouse']);
     expect(res.unknownHeaders).toEqual(['Remarks']);
     expect(res.rows[0].rowNo).toBe(2);
-    expect(res.rows[0].payload.Qty).toBe(4);
+    expect(res.rows[0].payload.SalesQty).toBe(4);
   });
 });

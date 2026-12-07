@@ -73,13 +73,16 @@ export function createFakeRepo() {
     },
     async insertBufferRows(user, payloads) {
       return payloads.map((p) => {
-        const rec = { recId: String(seq++), submittedBy: user, status: 'Inserted', origSalesId: '', salesOrderRef: p.SalesOrder, createdDateTime: new Date().toISOString() };
+        const rec = { recId: String(seq++), submittedBy: user, status: 'Not processed', origSalesId: '', salesOrderRef: p.SalesId, createdDateTime: new Date().toISOString() };
         db.buffer.push(rec);
         return { ok: true, record: clone(rec) };
       });
     },
     async listOrdersByIds(ids) {
       return clone(db.orders.filter((o) => ids.includes(o.salesId)));
+    },
+    async listRecentOrders(top) {
+      return clone(db.orders.slice(0, top));
     },
     async getOrder(id) {
       return clone(db.orders.find((o) => o.salesId === id) ?? null);

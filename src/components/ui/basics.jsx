@@ -6,7 +6,10 @@ const TONES = {
   Processed: 'success',
   'Mutation Applied': 'info',
   Error: 'danger',
-  Inserted: 'warning',
+  'Not processed': 'warning',
+  Validated: 'warning',
+  Importing: 'warning',
+  Processing: 'warning',
   // order / line
   'Open order': 'info',
   Delivered: 'success',

@@ -23,7 +23,16 @@ export function AuthProvider({ children }) {
     setStatus('loading');
     try {
       const me = await api.me();
-      setUser(me ? { email: me.email, name: me.name && me.name !== me.email ? me.name : nameFromEmail(me.email) } : null);
+      setUser(
+        me
+          ? {
+              email: me.email,
+              name: me.name && me.name !== me.email ? me.name : nameFromEmail(me.email),
+              orderScope: me.orderScope ?? 'uploads',
+              bufferScope: me.bufferScope ?? 'user',
+            }
+          : null
+      );
       setError(null);
       setStatus('ready');
     } catch (e) {

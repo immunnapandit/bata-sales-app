@@ -240,7 +240,7 @@ export default function UploadDrawer({ onClose, onUploaded }) {
                 </span>
               </div>
               <p>
-                D365 picks the rows up and creates the sales orders. In the upload list the status changes from <strong>Inserted</strong> to{' '}
+                D365 picks the rows up and creates the sales orders. In the upload list the status changes from <strong>Not processed</strong> to{' '}
                 <strong>Processed</strong> (with the sales order number) or <strong>Error</strong> (with the reason). The list refreshes on its own
                 while rows are waiting.
               </p>

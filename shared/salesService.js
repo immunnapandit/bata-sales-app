@@ -7,8 +7,16 @@ import { ORDER_STATUS, LINE_GROUP_STATUS } from './statuses.js';
 
 const OWNERSHIP_TTL_MS = 15_000;
 const MAX_PAGE_SIZE = 500;
+const COMPANY_SCOPE_LIMIT = 200;
 
-export function createSalesService(repo, { maxUploadRows = MAX_UPLOAD_ROWS } = {}) {
+/**
+ * orderScope:
+ *   'uploads' (default, production) – a user sees only sales orders created from their own uploads.
+ *   'company' (testing only)        – lists the latest sales orders of the company straight from the
+ *                                     standard sales order entity, so the order screens can be tested
+ *                                     before the buffer entity is available.
+ */
+export function createSalesService(repo, { maxUploadRows = MAX_UPLOAD_ROWS, orderScope = 'uploads' } = {}) {
   // Short cache of "which sales orders came from this user's uploads".
   const ownership = new Map();
 
@@ -22,6 +30,7 @@ export function createSalesService(repo, { maxUploadRows = MAX_UPLOAD_ROWS } = {
 
   async function assertOwnsOrder(user, salesId) {
     if (typeof salesId !== 'string' || !salesId.trim() || salesId.length > 40) throw badRequest('Invalid sales order number');
+    if (orderScope === 'company') return;
     let ids = await ownedOrderIds(user);
     if (!ids.has(salesId)) {
       ownership.delete(user); // the order may have been created a moment ago
@@ -67,6 +76,10 @@ export function createSalesService(repo, { maxUploadRows = MAX_UPLOAD_ROWS } = {
     },
 
     async listOrders(user) {
+      if (orderScope === 'company') {
+        const orders = await repo.listRecentOrders(COMPANY_SCOPE_LIMIT);
+        return orders.sort((a, b) => String(b.salesId).localeCompare(String(a.salesId), undefined, { numeric: true }));
+      }
       // Always fresh: new orders appear as soon as D365 has processed an upload.
       ownership.delete(user);
       const ids = [...(await ownedOrderIds(user))];

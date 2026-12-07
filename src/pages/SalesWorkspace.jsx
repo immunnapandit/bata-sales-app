@@ -9,8 +9,9 @@ import Icon from '../components/ui/Icon';
 import { PageHeader, StatusBadge, Tabs, FilterChips } from '../components/ui/basics';
 import { EmptyState, useToast } from '../components/ui/feedback';
 import { downloadTemplate } from '../lib/excel';
-import { BUFFER_STATUS, ORDER_STATUS } from '../../shared/statuses.js';
+import { BUFFER_STATUS, BUFFER_WAITING, ORDER_STATUS } from '../../shared/statuses.js';
 import { dateTime, date, money, qty } from '../format';
+import { config } from '../config';
 
 const POLL_MS = 10_000;
 const soLink = (id) => `/sales-orders/${encodeURIComponent(id)}`;
@@ -20,7 +21,8 @@ export default function SalesWorkspace() {
   const toast = useToast();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') === 'orders' ? 'orders' : 'uploads';
+  const companyScope = user?.orderScope === 'company';
+  const tab = (params.get('tab') ?? (companyScope ? 'orders' : 'uploads')) === 'orders' ? 'orders' : 'uploads';
   const [bufferFilter, setBufferFilter] = useState('all');
   const [orderFilter, setOrderFilter] = useState('all');
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -30,7 +32,8 @@ export default function SalesWorkspace() {
   const reloadAll = () => Promise.all([buffer.reload(), orders.reload()]);
 
   // While rows wait for D365, refresh quietly; pause when the tab is hidden.
-  const waiting = buffer.data?.some((r) => r.status === BUFFER_STATUS.INSERTED);
+  const isWaiting = (r) => BUFFER_WAITING.includes(r.status);
+  const waiting = buffer.data?.some(isWaiting);
   useEffect(() => {
     if (!waiting) return undefined;
     const t = setInterval(() => {
@@ -44,6 +47,7 @@ export default function SalesWorkspace() {
     const rows = buffer.data ?? [];
     const c = { all: rows.length };
     Object.values(BUFFER_STATUS).forEach((s) => (c[s] = rows.filter((r) => r.status === s).length));
+    c.waiting = rows.filter((r) => BUFFER_WAITING.includes(r.status)).length;
     return c;
   }, [buffer.data]);
 
@@ -60,7 +64,10 @@ export default function SalesWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orders.data]);
 
-  const bufferRows = bufferFilter === 'all' ? buffer.data : buffer.data?.filter((r) => r.status === bufferFilter);
+  const bufferRows =
+    bufferFilter === 'all'
+      ? buffer.data
+      : buffer.data?.filter((r) => (bufferFilter === 'waiting' ? BUFFER_WAITING.includes(r.status) : r.status === bufferFilter));
   const orderRows = orders.data?.filter(orderChecks[orderFilter]);
 
   const bufferColumns = [
@@ -147,7 +154,16 @@ export default function SalesWorkspace() {
       <PageHeader
         crumbs={[{ label: 'Sales' }]}
         title="Uploads & sales orders"
-        subtitle="Your uploads and the sales orders D365 created from them."
+        subtitle={
+          companyScope || user?.bufferScope === 'all'
+            ? [
+                user?.bufferScope === 'all' && 'Test mode: the upload list shows all rows (no user field on the buffer entity yet).',
+                companyScope && `Sales orders are the latest ones of company ${config.company}, from the standard sales order entity.`,
+              ]
+                .filter(Boolean)
+                .join(' ')
+            : 'Your uploads and the sales orders D365 created from them.'
+        }
         actions={
           <>
             <button className="btn" onClick={() => downloadTemplate().catch(() => toast('Template could not be created', { tone: 'error' }))}>
@@ -163,7 +179,7 @@ export default function SalesWorkspace() {
         }
       />
 
-      <Tabs tabs={tabs} value={tab} onChange={(k) => setParams(k === 'orders' ? { tab: 'orders' } : {})} label="Upload list or sales orders" />
+      <Tabs tabs={tabs} value={tab} onChange={(k) => setParams({ tab: k })} label="Upload list or sales orders" />
 
       {tab === 'uploads' ? (
         <section className="card">
@@ -188,7 +204,7 @@ export default function SalesWorkspace() {
                   onChange={setBufferFilter}
                   options={[
                     { key: 'all', label: 'All', count: bufferCounts.all },
-                    { key: BUFFER_STATUS.INSERTED, label: 'Waiting', count: bufferCounts[BUFFER_STATUS.INSERTED], tone: 'warning' },
+                    { key: 'waiting', label: 'Waiting', count: bufferCounts.waiting, tone: 'warning' },
                     { key: BUFFER_STATUS.PROCESSED, label: 'Processed', count: bufferCounts[BUFFER_STATUS.PROCESSED], tone: 'success' },
                     { key: BUFFER_STATUS.MUTATION_APPLIED, label: 'Mutation applied', count: bufferCounts[BUFFER_STATUS.MUTATION_APPLIED], tone: 'info' },
                     { key: BUFFER_STATUS.ERROR, label: 'Error', count: bufferCounts[BUFFER_STATUS.ERROR], tone: 'danger' },

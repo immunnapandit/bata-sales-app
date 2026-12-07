@@ -20,6 +20,10 @@ describe('config', () => {
     expect(() => readConfig({ AUTH_MODE: 'easyauth' })).toThrow(/FO_URL, TENANT_ID, CLIENT_ID, CLIENT_SECRET/);
     expect(() => readConfig({ AUTH_MODE: 'easyauth', ...D365, FO_URL: 'http://x' })).toThrow(/https/);
   });
+  it('refuses the company order scope in production', () => {
+    expect(() => readConfig({ NODE_ENV: 'production', ORDER_SCOPE: 'company', ...D365 })).toThrow(/testing only/);
+    expect(readConfig({ ORDER_SCOPE: 'company', AUTH_MODE: 'easyauth', ...D365 }).orderScope).toBe('company');
+  });
   it('dev sign-in needs DEV_USER', () => {
     expect(() => readConfig({ AUTH_MODE: 'dev', ...D365 })).toThrow(/DEV_USER/);
   });
@@ -64,7 +68,7 @@ describe('HTTP API', () => {
     const res = await asUser(
       request(makeApp())
         .post('/api/buffer')
-        .send({ rows: [{ SalesOrder: 'A', CustAccount: 'C', ItemId: 'I', Qty: 1, InventSiteId: 'S', InventLocationId: 'W', SubmittedBy: 'x@y.z' }] })
+        .send({ rows: [{ SalesId: 'A', CustAccount: 'C', ItemId: 'I', SalesQty: 1, Site: 'S', Warehouse: 'W', SubmittedBy: 'x@y.z' }] })
     );
     expect(res.status).toBe(200);
     expect(res.body.inserted).toBe(1);
@@ -156,5 +160,49 @@ describe('mappers', () => {
   });
   it('treats 1900-01-01 as an empty date', () => {
     expect(mapBuffer({ DeliveryDate: '1900-01-01T12:00:00Z' }, 'SubmittedBy').deliveryDate).toBe('');
+  });
+});
+
+describe('buffer mapping (real entity fields)', () => {
+  it('maps EYVSalesLineGroupBufferEntity fields and normalises ImportStatus', async () => {
+    const { mapBuffer, normalizeBufferStatus } = await import('../server/d365/mappers.js');
+    const row = mapBuffer(
+      { SalesLineGroupId: 'SOLG000000017', SalesId: 'SO26-001', SalesQty: 16, Site: 'JAM', Warehouse: 'JAM-GT', ImportStatus: 'Mutated', ErrorMsg: '', TicketNum: 'T1', Size_60: 2, Size_70: 0, OrigSalesId: 'SOJAM1', SubmittedBy: 'a@b.c' },
+      'SubmittedBy'
+    );
+    expect(row).toMatchObject({ salesGroupRef: 'SOLG000000017', salesOrderRef: 'SO26-001', qty: 16, site: 'JAM', status: 'Mutation Applied', ticketNumber: 'T1', origSalesId: 'SOJAM1', submittedBy: 'a@b.c' });
+    expect(row.sizes).toEqual([{ size: '60', qty: 2 }]);
+    expect(normalizeBufferStatus('Error')).toBe('Error');
+    expect(normalizeBufferStatus('Processed')).toBe('Processed');
+    expect(normalizeBufferStatus('NotProcessed')).toBe('Not processed');
+    expect(normalizeBufferStatus('Validated')).toBe('Validated');
+    expect(normalizeBufferStatus('')).toBe('Not processed');
+  });
+});
+
+describe('testing without buffer user / orig sales fields', () => {
+  it('empty BUFFER_USER_FIELD means no user filter, and is refused in production', () => {
+    const D = { FO_URL: 'https://fo.test', TENANT_ID: 't', CLIENT_ID: 'c', CLIENT_SECRET: 's' };
+    const cfg = readConfig({ AUTH_MODE: 'easyauth', BUFFER_USER_FIELD: '', BUFFER_ORIG_SALES_FIELD: '', ...D });
+    expect(cfg.d365.bufferUserField).toBeNull();
+    expect(cfg.d365.bufferFields.origSalesId).toBeNull();
+    expect(readConfig({ AUTH_MODE: 'easyauth', ...D }).d365.bufferUserField).toBe('SubmittedBy');
+    expect(() => readConfig({ NODE_ENV: 'production', BUFFER_USER_FIELD: '', ...D })).toThrow(/BUFFER_USER_FIELD/);
+  });
+
+  it('repo builds queries without the user field and does not stamp inserts', async () => {
+    const { createD365Repo } = await import('../server/d365/repo.js');
+    const calls = [];
+    const client = {
+      getAll: async (entity, q) => (calls.push({ entity, q }), [{ SalesLineGroupId: 'SOLG1', ImportStatus: 'NotProcessed' }]),
+      post: async (entity, body) => (calls.push({ entity, body }), { SalesLineGroupId: 'SOLG2', ...body }),
+    };
+    const repo = createD365Repo(client, { company: '500', entities: { buffer: 'SalesLineGroupBuffers' }, bufferUserField: null, bufferFields: { origSalesId: null } });
+    const rows = await repo.listBuffer('x@y.z');
+    expect(calls[0].q.$filter).toBe("dataAreaId eq '500'");
+    expect(rows[0].status).toBe('Not processed');
+    expect(await repo.listBufferOrderIds('x@y.z')).toEqual([]);
+    await repo.insertBufferRows('x@y.z', [{ SalesId: 'A' }]);
+    expect(calls.at(-1).body).toEqual({ dataAreaId: '500', SalesId: 'A' });
   });
 });

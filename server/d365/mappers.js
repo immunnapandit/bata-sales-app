@@ -1,3 +1,5 @@
+import { IMPORT_STATUS_LABELS } from '../../shared/statuses.js';
+
 // D365 OData record -> app model. The only place that knows D365 field names.
 // TODO(verify on dev VM): every field on the custom EYV entities, and the
 // extension fields (line group, channel, credit hold) on the standard entities.
@@ -7,32 +9,49 @@ const yes = (v) => v === true || v === 'Yes';
 const day = (v) => (v && !String(v).startsWith('1900-01-01') ? String(v).slice(0, 10) : '');
 const num = (v) => (v === null || v === undefined || v === '' ? 0 : Number(v));
 
-export function mapBuffer(r, userField) {
+// ImportStatus (EYVImportStatus enum) -> label. Unknown values are shown as they come.
+export function normalizeBufferStatus(v) {
+  if (v === undefined || v === null || v === '') return IMPORT_STATUS_LABELS.NotProcessed;
+  return IMPORT_STATUS_LABELS[v] ?? String(v);
+}
+
+// Field names: EYVSalesLineGroupBufferEntity (OData: SalesLineGroupBuffers), confirmed on the dev VM.
+// `fields` holds the names of fields that still have to be added to the entity (see config.d365.bufferFields).
+export function mapBuffer(r, userField, fields = {}) {
+  const f = { origSalesId: 'OrigSalesId', createdDateTime: 'CreatedDateTime', modifiedDateTime: 'ModifiedDateTime', ...fields };
+  const sizes = Object.keys(r)
+    .filter((k) => /^Size_\d+$/.test(k) && Number(r[k]))
+    .map((k) => ({ size: k.slice(5), qty: num(r[k]) }));
   return {
-    recId: String(r.RecId ?? r.SalesGroupReference ?? ''),
-    salesGroupRef: r.SalesGroupReference ?? '',
-    salesOrderRef: r.SalesOrder ?? '',
+    recId: String(r.SalesLineGroupId ?? ''),
+    salesGroupRef: r.SalesLineGroupId ?? '',
+    salesOrderRef: r.SalesId ?? '',
     custAccount: r.CustAccount ?? '',
     itemId: r.ItemId ?? '',
-    qty: num(r.Qty),
+    qty: num(r.SalesQty),
     assortmentType: r.AssortmentType ?? '',
     channel: r.Channel ?? '',
-    site: r.InventSiteId ?? '',
-    warehouse: r.InventLocationId ?? '',
-    location: r.WMSLocationId ?? '',
+    site: r.Site ?? '',
+    warehouse: r.Warehouse ?? '',
+    location: r.Location ?? '',
     deliveryDate: day(r.DeliveryDate),
     noOfCartons: num(r.NoOfCartons),
-    ticketNumber: r.TicketNumber ?? '',
-    status: r.Status ?? '',
-    errorMessage: r.ErrorMessage ?? '',
-    origSalesId: r.OrigSalesId ?? '',
+    ticketNumber: r.TicketNum ?? '',
+    status: normalizeBufferStatus(r.ImportStatus),
+    statusRaw: r.ImportStatus ?? '',
+    errorMessage: r.ErrorMsg ?? '',
+    origSalesId: f.origSalesId ? r[f.origSalesId] ?? '' : '',
     freightBilling: yes(r.FreightBilling),
     isMutatedLine: yes(r.IsMutatedLine),
+    excludeForMutation: yes(r.ExcludeForMutation),
     assortmentCode: r.AssortmentCode ?? '',
     style: r.Style ?? '',
-    createdDateTime: r.CreatedDateTime ?? '',
-    modifiedDateTime: r.ModifiedDateTime ?? '',
-    submittedBy: r[userField] ?? '',
+    pool: r.SalesPoolId ?? '',
+    customerRef: r.CustomerRef ?? '',
+    sizes,
+    createdDateTime: r[f.createdDateTime] ?? '',
+    modifiedDateTime: r[f.modifiedDateTime] ?? '',
+    submittedBy: userField ? r[userField] ?? '' : '',
   };
 }
 

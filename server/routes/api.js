@@ -3,11 +3,18 @@ import { Router } from 'express';
 // Wraps async handlers so rejected promises reach the error handler.
 const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-export function apiRouter(service) {
+export function apiRouter(service, config = {}) {
   const r = Router();
   const user = (req) => req.user.email;
 
-  r.get('/me', (req, res) => res.json({ email: req.user.email, name: req.user.name }));
+  r.get('/me', (req, res) =>
+    res.json({
+      email: req.user.email,
+      name: req.user.name,
+      orderScope: config.orderScope ?? 'uploads',
+      bufferScope: config.d365 && !config.d365.bufferUserField ? 'all' : 'user',
+    })
+  );
 
   // ----- uploads (Sales line group buffer) -----
   r.get('/buffer', h(async (req, res) => res.json(await service.listBuffer(user(req)))));

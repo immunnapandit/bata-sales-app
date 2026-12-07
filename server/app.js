@@ -16,7 +16,7 @@ import { silentLogger } from './lib/logger.js';
 
 export function createApp({ config, repo, logger = silentLogger, version = 'dev' }) {
   const app = express();
-  const service = createSalesService(repo);
+  const service = createSalesService(repo, { orderScope: config.orderScope });
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // behind App Service front end
@@ -78,7 +78,7 @@ export function createApp({ config, repo, logger = silentLogger, version = 'dev'
       res.set('Cache-Control', 'no-store');
       next();
     },
-    apiRouter(service)
+    apiRouter(service, config)
   );
 
   app.use('/api', (_req, _res, next) => next(new AppError(404, 'NOT_FOUND', 'Unknown API route')));

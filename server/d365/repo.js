@@ -28,32 +28,36 @@ async function mapLimit(items, limit, fn) {
   return out;
 }
 
-export function createD365Repo(client, { company, entities: E, bufferUserField }, logger) {
+export function createD365Repo(client, { company, entities: E, bufferUserField, bufferFields = {}, bufferOrderBy = 'SalesLineGroupId desc' }, logger) {
+  const BF = { origSalesId: 'OrigSalesId', ...bufferFields };
+  // Without a user field (testing) every row is shown and nothing is stamped.
+  const userFilter = (user) => (bufferUserField ? ` and ${bufferUserField} eq ${odataString(user)}` : '');
   const co = `dataAreaId eq ${odataString(company)}`;
   const so = (id) => `SalesOrderNumber eq ${odataString(id)}`;
 
   return {
     async listBuffer(user) {
       const rows = await client.getAll(E.buffer, {
-        $filter: `${co} and ${bufferUserField} eq ${odataString(user)}`,
-        $orderby: 'CreatedDateTime desc',
+        $filter: `${co}${userFilter(user)}`,
+        $orderby: bufferOrderBy,
       });
-      return rows.map((r) => mapBuffer(r, bufferUserField));
+      return rows.map((r) => mapBuffer(r, bufferUserField, bufferFields));
     },
 
     async listBufferOrderIds(user) {
+      if (!BF.origSalesId) return [];
       const rows = await client.getAll(E.buffer, {
-        $filter: `${co} and ${bufferUserField} eq ${odataString(user)} and OrigSalesId ne ''`,
-        $select: 'OrigSalesId',
+        $filter: `${co}${userFilter(user)} and ${BF.origSalesId} ne ''`,
+        $select: BF.origSalesId,
       });
-      return [...new Set(rows.map((r) => r.OrigSalesId).filter(Boolean))];
+      return [...new Set(rows.map((r) => r[BF.origSalesId]).filter(Boolean))];
     },
 
     async insertBufferRows(user, payloads) {
       return mapLimit(payloads, INSERT_CONCURRENCY, async (payload) => {
         try {
-          const created = await client.post(E.buffer, { dataAreaId: company, ...payload, [bufferUserField]: user });
-          return { ok: true, record: created ? mapBuffer(created, bufferUserField) : null };
+          const created = await client.post(E.buffer, { dataAreaId: company, ...payload, ...(bufferUserField ? { [bufferUserField]: user } : {}) });
+          return { ok: true, record: created ? mapBuffer(created, bufferUserField, bufferFields) : null };
         } catch (err) {
           logger?.warn('buffer insert failed', { error: err.message });
           return { ok: false, error: err.message };
@@ -69,6 +73,11 @@ export function createD365Repo(client, { company, entities: E, bufferUserField }
         out.push(...rows.map(mapHeader));
       }
       return out;
+    },
+
+    async listRecentOrders(top) {
+      const { value } = await client.getPage(E.salesHeader, { $filter: co, $orderby: 'SalesOrderNumber desc', $top: top });
+      return value.map(mapHeader);
     },
 
     async getOrder(salesId) {

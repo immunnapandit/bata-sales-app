@@ -30,6 +30,7 @@ export function readConfig(env = process.env) {
     port: Number(env.PORT || 3001),
     authMode: oneOf('AUTH_MODE', env.AUTH_MODE || (isProd ? 'easyauth' : 'dev'), ['easyauth', 'dev']),
     devUser: (env.DEV_USER || '').toLowerCase(),
+    orderScope: oneOf('ORDER_SCOPE', env.ORDER_SCOPE || 'uploads', ['uploads', 'company']),
     logLevel: env.LOG_LEVEL || (isProd ? 'info' : 'debug'),
     rateLimitPerMinute: Number(env.RATE_LIMIT_PER_MINUTE || 300),
     d365: {
@@ -39,9 +40,19 @@ export function readConfig(env = process.env) {
       clientSecret: env.CLIENT_SECRET || '',
       company: env.FO_COMPANY || env.VITE_COMPANY || '500',
       timeoutMs: Number(env.FO_TIMEOUT_MS || 30000),
-      bufferUserField: env.BUFFER_USER_FIELD || 'SubmittedBy',
+      // Empty value (BUFFER_USER_FIELD=) = testing only: the entity has no user field yet, so no per-user filter.
+      bufferUserField: (env.BUFFER_USER_FIELD ?? 'SubmittedBy').trim() || null,
+      // Buffer fields the app needs that are NOT on EYVSalesLineGroupBufferEntity yet – add them to the entity.
+      bufferFields: {
+        // Empty value = the entity has no Orig sales id yet: no link from upload row to sales order.
+        origSalesId: (env.BUFFER_ORIG_SALES_FIELD ?? 'OrigSalesId').trim() || null,
+        createdDateTime: env.BUFFER_CREATED_FIELD || 'CreatedDateTime',
+        modifiedDateTime: env.BUFFER_MODIFIED_FIELD || 'ModifiedDateTime',
+      },
+      // Sort for the upload list. SalesLineGroupId (number sequence) is on the entity today.
+      bufferOrderBy: env.BUFFER_ORDER_BY || 'SalesLineGroupId desc',
       entities: {
-        buffer: env.ENTITY_BUFFER || 'EYVSalesLineGroupBuffers',
+        buffer: env.ENTITY_BUFFER || 'SalesLineGroupBuffers', // confirmed on dev VM: EYVSalesLineGroupBufferEntity
         salesHeader: env.ENTITY_SALES_HEADER || 'SalesOrderHeadersV2',
         salesLine: env.ENTITY_SALES_LINE || 'SalesOrderLines',
         lineGroup: env.ENTITY_LINE_GROUP || 'EYVSalesLineGroups',
@@ -57,6 +68,12 @@ export function readConfig(env = process.env) {
 
   if (cfg.isProd && cfg.authMode === 'dev') {
     throw new Error('AUTH_MODE=dev is not allowed when NODE_ENV=production');
+  }
+  if (cfg.isProd && !cfg.d365.bufferUserField) {
+    throw new Error('BUFFER_USER_FIELD is required in production so each user sees only their own uploads');
+  }
+  if (cfg.isProd && cfg.orderScope === 'company') {
+    throw new Error('ORDER_SCOPE=company is for testing only and is not allowed when NODE_ENV=production');
   }
   if (cfg.authMode === 'dev' && !cfg.devUser) {
     throw new Error('AUTH_MODE=dev needs DEV_USER (your email) for local testing');

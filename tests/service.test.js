@@ -41,8 +41,8 @@ describe('sales service', () => {
 
   it('upload: validates every row, inserts the good ones, stamps the user', async () => {
     const res = await svc.uploadRows(ALICE, [
-      { SalesOrder: 'A', CustAccount: 'C', ItemId: 'I', Qty: 2, InventSiteId: 'S1', InventLocationId: 'W1', SubmittedBy: BOB },
-      { SalesOrder: 'B', Qty: 'x' },
+      { SalesId: 'A', CustAccount: 'C', ItemId: 'I', SalesQty: 2, Site: 'S1', Warehouse: 'W1', SubmittedBy: BOB },
+      { SalesId: 'B', SalesQty: 'x' },
     ]);
     expect(res[0].ok).toBe(true);
     expect(res[0].record.submittedBy).toBe(ALICE);
@@ -72,5 +72,14 @@ describe('sales service', () => {
     expect(res.rows).toHaveLength(10);
     expect(res.total).toBe(25);
     expect((await svc.planAssortment({ site: 'S1', warehouse: 'W1', item: 'I1' })).total).toBe(5);
+  });
+});
+
+describe('company scope (testing mode)', () => {
+  it('lists the company’s latest orders and opens any of them', async () => {
+    const svc2 = createSalesService(createFakeRepo(), { orderScope: 'company' });
+    const ids = (await svc2.listOrders(ALICE)).map((o) => o.salesId);
+    expect(ids).toEqual(expect.arrayContaining(['SO-A1', 'SO-A2', 'SO-B1']));
+    expect((await svc2.getOrder(ALICE, 'SO-B1')).salesId).toBe('SO-B1');
   });
 });

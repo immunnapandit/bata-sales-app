@@ -34,6 +34,8 @@ const server = app.listen(config.port, () => {
     port: config.port,
     env: config.nodeEnv,
     d365: config.d365.url,
+    orderScope: config.orderScope,
+    bufferUserField: config.d365.bufferUserField ?? '(none – all rows shown)',
     authMode: config.authMode,
     version,
   });

@@ -2,26 +2,39 @@
 // Used by the browser (to check the file before sending) and by the server
 // (which checks every row again – the browser is never trusted).
 //
-// `field` is the field on the buffer entity. TODO(verify) the names on the dev VM.
+// `field` = field on EYVSalesLineGroupBufferEntity (OData: SalesLineGroupBuffers),
+// confirmed from the entity's Fields node on the Bata dev VM.
 
 export const MAX_UPLOAD_ROWS = 2000;
 
+// Size columns of the buffer entity (Size_10 … Size_170, plus the special sizes).
+export const SIZE_CODES = ['10', '20', '30', '40', '50', '60', '70', '80', '90', '100', '105', '110', '120', '130', '140', '150', '160', '170', '800', '850', '900', '950', '999'];
+
+const sizeColumns = SIZE_CODES.map((code) => ({ header: `Size ${code}`, field: `Size_${code}`, type: 'number', min: 0 }));
+
 export const UPLOAD_COLUMNS = [
-  { header: 'Sales order', field: 'SalesOrder', required: true, maxLength: 20 },
+  { header: 'Sales order', field: 'SalesId', required: true, maxLength: 20 },
   { header: 'Customer account', field: 'CustAccount', required: true, maxLength: 20 },
   { header: 'Item number', field: 'ItemId', required: true, maxLength: 20 },
-  { header: 'Quantity', field: 'Qty', required: true, type: 'number', min: 0.0001 },
+  { header: 'Quantity', field: 'SalesQty', required: true, type: 'number', min: 0.0001 },
   { header: 'Assortment type', field: 'AssortmentType', maxLength: 40 },
   { header: 'Channel', field: 'Channel', maxLength: 10 },
-  { header: 'Site', field: 'InventSiteId', required: true, maxLength: 10 },
-  { header: 'Warehouse', field: 'InventLocationId', required: true, maxLength: 10 },
-  { header: 'Location', field: 'WMSLocationId', maxLength: 20 },
+  { header: 'Site', field: 'Site', required: true, maxLength: 10 },
+  { header: 'Warehouse', field: 'Warehouse', required: true, maxLength: 10 },
+  { header: 'Location', field: 'Location', maxLength: 20 },
   { header: 'Delivery date', field: 'DeliveryDate', type: 'date' },
   { header: 'No of cartons', field: 'NoOfCartons', type: 'integer', min: 0 },
-  { header: 'Pool', field: 'Pool', maxLength: 10 },
+  { header: 'Pool', field: 'SalesPoolId', maxLength: 10 },
   { header: 'Location ID', field: 'LocationId', maxLength: 20 },
   { header: 'Transporter id', field: 'TransporterId', maxLength: 20 },
-  { header: 'Ticket number', field: 'TicketNumber', maxLength: 40 },
+  { header: 'Ticket number', field: 'TicketNum', maxLength: 40 },
+  { header: 'Customer ref', field: 'CustomerRef', maxLength: 60 },
+  { header: 'Customer order date', field: 'CustomerOrderDate', type: 'date' },
+  { header: 'Price group', field: 'PriceGroupId', maxLength: 20 },
+  { header: 'Sales price', field: 'SalesPrice', type: 'number', min: 0 },
+  { header: 'Ship from', field: 'ShipFrom', maxLength: 20 },
+  { header: 'Style', field: 'Style', maxLength: 20 },
+  ...sizeColumns,
 ];
 
 export const REQUIRED_HEADERS = UPLOAD_COLUMNS.filter((c) => c.required).map((c) => c.header);
