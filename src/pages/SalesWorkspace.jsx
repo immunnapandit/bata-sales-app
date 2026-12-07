@@ -13,7 +13,9 @@ import { BUFFER_STATUS, BUFFER_WAITING, ORDER_STATUS } from '../../shared/status
 import { dateTime, date, money, qty } from '../format';
 import { config } from '../config';
 
-const POLL_MS = 10_000;
+const POLL_FIRST_MS = 15_000;
+const POLL_MAX_MS = 120_000;
+const POLL_STOP_AFTER_MS = 15 * 60_000;
 const soLink = (id) => `/sales-orders/${encodeURIComponent(id)}`;
 
 export default function SalesWorkspace() {
@@ -31,17 +33,27 @@ export default function SalesWorkspace() {
   const orders = useAsync((signal) => api.listOrders(signal), [user?.email]);
   const reloadAll = () => Promise.all([buffer.reload(), orders.reload()]);
 
-  // While rows wait for D365, refresh quietly; pause when the tab is hidden.
+  // While rows wait for D365, refresh only the upload list, quietly and less and less often
+  // (15 s, 30 s, 60 s, then every 2 min), and stop after 15 minutes or on an error, so a row that
+  // D365 never processes does not keep loading the server. Paused while the tab is hidden.
   const isWaiting = (r) => BUFFER_WAITING.includes(r.status);
-  const waiting = buffer.data?.some(isWaiting);
+  const waiting = Boolean(buffer.data?.some(isWaiting));
+  const pollFailed = Boolean(buffer.error);
   useEffect(() => {
-    if (!waiting) return undefined;
-    const t = setInterval(() => {
-      if (document.visibilityState === 'visible') reloadAll();
-    }, POLL_MS);
-    return () => clearInterval(t);
+    if (!waiting || pollFailed) return undefined;
+    const started = Date.now();
+    let delay = POLL_FIRST_MS;
+    let timer;
+    const tick = async () => {
+      if (Date.now() - started > POLL_STOP_AFTER_MS) return;
+      if (document.visibilityState === 'visible') await buffer.reload();
+      delay = Math.min(delay * 2, POLL_MAX_MS);
+      timer = setTimeout(tick, delay);
+    };
+    timer = setTimeout(tick, delay);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waiting]);
+  }, [waiting, pollFailed]);
 
   const bufferCounts = useMemo(() => {
     const rows = buffer.data ?? [];
