@@ -91,12 +91,16 @@ export function createD365Repo(client, { company, entities: E, bufferUserField, 
     },
 
     async getLineGroups(salesId) {
-      const filter = `${co} and SalesId eq ${odataString(salesId)}`;
-      const [groups, sizes] = await Promise.all([
-        client.getAll(E.lineGroup, { $filter: filter }),
-        client.getAll(E.lineGroupSize, { $filter: filter }),
-      ]);
-      return groups.map((g) => mapLineGroup(g, sizes));
+      // EYVSalesAssortments joins EYVSalesLineGrpTable (line group) with EYVSalesLineGrpDetail
+      // (one row per RowType, sizes as columns). One entity row = line group fields + one detail row.
+      // SourceRefId holds the sales order number.
+      const rows = await client.getAll(E.lineGroup, { $filter: `${co} and SourceRefId eq ${odataString(salesId)}` });
+      const groups = new Map();
+      for (const r of rows) {
+        const key = `${r.SourceRecId ?? ''}|${r.LineGroup ?? ''}`;
+        if (!groups.has(key)) groups.set(key, r);
+      }
+      return [...groups.values()].map((g) => mapLineGroup(g, rows)).sort((a, b) => a.lineGroup.localeCompare(b.lineGroup));
     },
 
     async getDiscounts(salesId) {

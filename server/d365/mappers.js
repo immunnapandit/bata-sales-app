@@ -1,3 +1,4 @@
+import { SIZE_CODES } from '../../shared/uploadColumns.js';
 import { IMPORT_STATUS_LABELS } from '../../shared/statuses.js';
 
 // D365 OData record -> app model. The only place that knows D365 field names.
@@ -106,34 +107,56 @@ export function mapLine(r) {
   };
 }
 
-export function mapLineGroup(r, sizes = []) {
+// Line group header: EYVSalesLineGrpTable (one row per line group on a sales line).
+// Size matrix: EYVSalesLineGrpDetail, wide rows with one column per size (Size_10 ... Size_999)
+// and a RowType that says what the row holds (Qty = ordered quantity per size).
+// Both link to the order by SourceRefId (= SalesId) and to the sales line by SourceRecId.
+const isQtyRow = (d) => String(d.RowType ?? '').toLowerCase() === 'qty';
+const sameGroup = (r) => (d) =>
+  d.LineGroup === r.LineGroup && (d.SourceRecId == null || r.SourceRecId == null || String(d.SourceRecId) === String(r.SourceRecId));
+const sizeLabel = (code) => code.padStart(3, '0');
+// D365 sends the first enum value as "None" when nothing is set; show it as empty.
+const enumText = (v) => (v && v !== 'None' ? v : '');
+
+export function mapLineGroup(r, details = []) {
+  const rows = details.filter(sameGroup(r));
+  const qtyRow = rows.find(isQtyRow);
+  const packingRow = rows.find((d) => !isQtyRow(d));
+  const sizes = SIZE_CODES.map((code) => ({
+    size: sizeLabel(code),
+    packing: num(packingRow?.[`Size_${code}`]),
+    qty: num(qtyRow?.[`Size_${code}`]),
+  }))
+    .filter((s) => s.qty || s.packing)
+    .sort((a, b) => Number(a.size) - Number(b.size));
   return {
     lineGroup: r.LineGroup ?? '',
+    oldLineGroup: r.OldLineGroup ?? '',
     itemId: r.ItemId ?? '',
-    productName: r.ProductName ?? '',
-    status: r.LineGroupStatus ?? '',
-    totalQty: num(r.TotalQty),
-    lineQty: num(r.LineQuantity),
+    itemAltCode: r.ItemAltCode ?? '',
+    productName: r.ProductName ?? r.ItemAltCode ?? '',
+    status: enumText(r.LineGroupStatus),
+    totalQty: num(r.LineGroupQty),
+    lineQty: num(r.LineQty),
     remainingQty: num(r.RemainingQty),
     cancelQty: num(r.CancelQty),
-    assortmentType: r.AssortmentType ?? '',
-    assortmentId: r.AssortmentId ?? '',
-    assortmentCode: r.AssortmentCode ?? '',
-    site: r.InventSiteId ?? '',
-    warehouse: r.InventLocationId ?? '',
-    location: r.WMSLocationId ?? '',
+    assortmentType: enumText(r.AsortmentType),
+    assortmentId: r.AsortmentId ?? '',
+    assortmentCode: r.AsortmentId ?? '',
+    site: r.Concept ?? '',
+    warehouse: r.WareHouse ?? '',
+    location: r.Location ?? '',
     deliveryDate: day(r.DeliveryDate),
     noOfCartons: num(r.NoOfCartons),
     cartonsPicked: num(r.CartonsPicked),
     packSize: num(r.PackSize),
-    packingAssortmentTotal: num(r.PackingAssortmentTotal),
-    mrpCode: r.MRPCode ?? '',
+    packingAssortmentTotal: num(r.PackingAsortmentSum),
+    mrpCode: r.MrpCode ?? '',
     divisionCode: r.DivisionCode ?? '',
     customer: r.CustAccount ?? '',
-    sizes: sizes
-      .filter((s) => s.LineGroup === r.LineGroup)
-      .map((s) => ({ size: s.SizeId, packing: num(s.PackingAssortment), qty: num(s.Quantity) }))
-      .sort((a, b) => String(a.size).localeCompare(String(b.size))),
+    salesPrice: num(r.SalesPrice),
+    sourceRecId: r.SourceRecId ?? null,
+    sizes,
   };
 }
 
