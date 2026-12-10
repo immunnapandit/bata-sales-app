@@ -178,7 +178,13 @@ export default function DataGrid({
         </div>
       </div>
 
-      {error ? (
+      {/* A failed reload keeps the rows already on screen and shows the error above them. */}
+      {error && rows?.length > 0 && (
+        <div className="grid-error">
+          <ErrorMessage error={error} onRetry={onRetry} compact />
+        </div>
+      )}
+      {error && !rows?.length ? (
         <ErrorMessage error={error} onRetry={onRetry} />
       ) : showSkeleton ? (
         <Skeleton rows={8} cols={Math.min(visibleCols.length, 8)} />
@@ -254,7 +260,7 @@ export default function DataGrid({
         </div>
       )}
 
-      {!error && total > size && (
+      {(!error || rows?.length > 0) && total > size && (
         <div className="pager">
           <span>
             {firstRow.toLocaleString('en-IN')}–{lastRow.toLocaleString('en-IN')} of {total.toLocaleString('en-IN')}

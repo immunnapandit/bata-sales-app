@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import helmet from 'helmet';
 import compression from 'compression';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { AppError } from '../shared/errors.js';
 import { createSalesService } from '../shared/salesService.js';
 import { identity } from './middleware/identity.js';
@@ -71,7 +71,8 @@ export function createApp({ config, repo, logger = silentLogger, version = 'dev'
       limit: config.rateLimitPerMinute,
       standardHeaders: 'draft-7',
       legacyHeaders: false,
-      keyGenerator: (req) => req.user?.email || req.ip,
+      // Per signed-in user; per IP (IPv6-safe) only for requests without a user.
+      keyGenerator: (req) => req.user?.email || ipKeyGenerator(req.ip),
       handler: (_req, _res, next) => next(new AppError(429, 'RATE_LIMITED', 'Too many requests. Wait a minute and try again.')),
     }),
     (_req, res, next) => {
@@ -85,6 +86,8 @@ export function createApp({ config, repo, logger = silentLogger, version = 'dev'
 
   // built React app
   if (fs.existsSync(path.join(config.distDir, 'index.html'))) {
+    // Source maps stay on the server for debugging and are never sent to browsers.
+    app.use((req, res, next) => (req.path.endsWith('.map') ? res.status(404).end() : next()));
     app.use(
       express.static(config.distDir, {
         index: false,

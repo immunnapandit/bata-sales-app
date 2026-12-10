@@ -10,7 +10,7 @@ import { ConfirmDialog, EmptyState, ErrorMessage, Spinner, useToast } from '../c
 import { ORDER_STATUS, LINE_GROUP_STATUS } from '../../shared/statuses.js';
 import { date, dateTime, money, qty, yesNo } from '../format';
 
-const TABS = ['header', 'discount', 'lines', 'groups'];
+const TABS = ['header', 'lines', 'groups', ...(config.features.discounts ? ['discount'] : [])];
 const BACK = [{ label: 'Sales', to: '/sales' }, { label: 'Sales orders', to: '/sales?tab=orders' }];
 
 // Cancelled lines stay visible but do not count in the totals, matching the summary above the grid.
@@ -52,7 +52,7 @@ export default function SalesOrderDetail() {
         api.getOrder(salesId, signal, refresh),
         api.getLines(salesId, signal, refresh),
         optional(api.getLineGroups(salesId, signal, refresh)),
-        optional(api.getDiscounts(salesId, signal, refresh)),
+        config.features.discounts ? optional(api.getDiscounts(salesId, signal, refresh)) : { value: null },
       ]);
       return {
         header,
@@ -188,7 +188,7 @@ export default function SalesOrderDetail() {
             {so.workflowStatus && <StatusBadge value={so.workflowStatus} />}
             {so.creditHoldId && <StatusBadge value="Credit hold" />}
             <span className="muted" style={{ fontSize: 12.5 }}>
-              Read-only. Editing and new orders come in the next phase.
+              Read-only view
             </span>
           </>
         }
@@ -257,9 +257,9 @@ export default function SalesOrderDetail() {
         onChange={setTab}
         tabs={[
           { key: 'header', label: 'Header' },
-          { key: 'discount', label: 'Discount details' },
           { key: 'lines', label: 'Lines', count: d.lines.length },
           { key: 'groups', label: 'Line groups', count: d.groups.length },
+          ...(config.features.discounts ? [{ key: 'discount', label: 'Discount details' }] : []),
         ]}
       />
 

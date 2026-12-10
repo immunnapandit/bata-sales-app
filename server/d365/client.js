@@ -36,7 +36,9 @@ export function createD365Client({ url, tenantId, clientId, clientSecret, timeou
   let tokenRequest = null;
 
   async function fetchToken() {
-    const res = await fetchImpl(`https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`, {
+    let res;
+    try {
+      res = await fetchImpl(`https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
@@ -44,13 +46,17 @@ export function createD365Client({ url, tenantId, clientId, clientSecret, timeou
         client_id: clientId,
         client_secret: clientSecret,
         scope: `${url}/.default`,
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      logger?.error('token request could not be sent: check the internet connection or proxy of the app server', { error: err.name });
+      throw new AppError(502, 'AUTH_UNREACHABLE', 'Could not reach Microsoft sign-in. Please try again later or contact the app administrator.');
+    }
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
-      logger?.error('token request failed', { status: res.status, error: json.error });
-      throw new AppError(502, 'AUTH_UPSTREAM', 'Could not sign in to D365. Check the app registration settings.');
+      logger?.error('token request failed: check TENANT_ID, CLIENT_ID and CLIENT_SECRET, and that the client secret has not expired', { status: res.status, error: json.error });
+      throw new AppError(502, 'AUTH_UPSTREAM', 'Could not sign in to D365. Please contact the app administrator.');
     }
     token = json.access_token;
     tokenExpiresAt = Date.now() + Number(json.expires_in || 3600) * 1000;
@@ -75,12 +81,14 @@ export function createD365Client({ url, tenantId, clientId, clientSecret, timeou
     let refreshedToken = false;
     for (let attempt = 0; ; attempt++) {
       const started = Date.now();
+      // Outside the try below: a sign-in failure must not be reported as "D365 not reachable".
+      const bearer = await getToken();
       let res;
       try {
         res = await fetchImpl(target, {
           method,
           headers: {
-            Authorization: `Bearer ${await getToken()}`,
+            Authorization: `Bearer ${bearer}`,
             Accept: 'application/json',
             'OData-Version': '4.0',
             ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),

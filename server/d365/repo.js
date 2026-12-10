@@ -1,6 +1,7 @@
 // Repository backed by D365 F&O OData. All data the app shows comes from here.
 
 import { notImplemented } from '../../shared/errors.js';
+import { ORDER_STATUS } from '../../shared/statuses.js';
 import { odataString } from './client.js';
 import {
   mapBuffer,
@@ -23,6 +24,7 @@ const LIST_SELECT = [
   'DefaultShippingSiteId', 'DefaultShippingWarehouseId', 'OrderTotalAmount',
 ].join(',');
 
+const FALLBACK_READ_FACTOR = 5;
 const CHUNK = 20; // order numbers per "or" filter – keeps URLs well under limits
 const INSERT_CONCURRENCY = 4;
 
@@ -54,12 +56,17 @@ export function createD365Repo(client, { company, entities: E, bufferUserField, 
     const sf = statusFilter(view);
     for (;;) {
       const q = { ...base };
+      const filterHere = listMode === 2 && sf;
       if (listMode < 2 && sf) q.$filter = `${base.$filter} and ${sf}`;
       if (listMode === 0) q.$select = LIST_SELECT;
+      // Filtering here means D365 returns every status, so read further back to still fill the list.
+      if (filterHere && base.$top) q.$top = base.$top * FALLBACK_READ_FACTOR;
       try {
         const rows = base.$top ? (await client.getPage(E.salesHeader, q)).value : await client.getAll(E.salesHeader, q);
         const mapped = rows.map(mapHeader);
-        return listMode === 2 && sf ? mapped.filter((o) => o.status === (view === 'open' ? 'Open order' : 'Invoiced')) : mapped;
+        if (!filterHere) return mapped;
+        const wanted = mapped.filter((o) => o.status === (view === 'open' ? ORDER_STATUS.OPEN : ORDER_STATUS.INVOICED));
+        return base.$top ? wanted.slice(0, base.$top) : wanted;
       } catch (err) {
         if (err.upstreamStatus !== 400 || listMode >= 2) throw err;
         listMode += 1;

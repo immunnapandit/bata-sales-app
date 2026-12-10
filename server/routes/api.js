@@ -36,6 +36,8 @@ export function apiRouter(service, config = {}) {
       const orders = await service.listOrders(user(req), view, fresh(req));
       const at = service.listCachedAt?.(view);
       if (at) res.set('X-Data-Updated-At', new Date(at).toISOString());
+      const limit = service.listLimit?.();
+      if (limit && orders.length >= limit) res.set('X-List-Limit', String(limit)); // more orders exist in D365
       res.json(orders);
     })
   );

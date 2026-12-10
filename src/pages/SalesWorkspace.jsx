@@ -50,10 +50,9 @@ export default function SalesWorkspace() {
     (signal) => {
       const refresh = freshOrders.current;
       freshOrders.current = false;
-      return api.listOrders(orderView, { refresh }, signal);
+      return api.listOrders(orderView, { refresh }, signal).then((r) => ({ ...r, view: orderView }));
     },
-    [user?.email, orderView],
-    { keepData: false }
+    [user?.email, orderView]
   );
   const reloadAll = () => {
     freshOrders.current = true;
@@ -94,7 +93,11 @@ export default function SalesWorkspace() {
     bufferFilter === 'all'
       ? buffer.data
       : buffer.data?.filter((r) => (bufferFilter === 'waiting' ? BUFFER_WAITING.includes(r.status) : r.status === bufferFilter));
-  const orderRows = orders.data?.orders;
+  // Rows of another view are not shown while the chosen view loads; a failed refresh of the same
+  // view keeps its rows on screen.
+  const sameView = orders.data?.view === orderView;
+  const orderRows = sameView ? orders.data.orders : undefined;
+  const orderCountLabel = sameView && orders.data.limit ? `${orders.data.limit}+` : orderRows?.length;
 
   const bufferColumns = [
     { key: 'status', label: 'Status', render: (r) => <StatusBadge value={r.status} /> },
@@ -164,7 +167,7 @@ export default function SalesWorkspace() {
 
   const tabs = [
     { key: 'uploads', label: 'Upload list', count: buffer.data?.length },
-    { key: 'orders', label: 'Sales orders', count: orders.data?.orders.length },
+    { key: 'orders', label: 'Sales orders', count: orderCountLabel },
   ];
 
   return (
@@ -272,9 +275,14 @@ export default function SalesWorkspace() {
                   label="Which sales orders"
                   value={orderView}
                   onChange={setOrderView}
-                  options={ORDER_VIEW_OPTIONS.map((o) => ({ ...o, count: o.key === orderView && !orders.loading ? orderRows?.length : undefined }))}
+                  options={ORDER_VIEW_OPTIONS.map((o) => ({ ...o, count: o.key === orderView && !orders.loading ? orderCountLabel : undefined }))}
                 />
-                {orders.data?.updatedAt && !orders.loading && <span className="muted updated-at">Updated {timeAgo(orders.data.updatedAt)}</span>}
+                {sameView && orders.data.limit && !orders.loading && (
+                  <span className="muted updated-at" title="D365 has more orders in this view; the list shows the newest ones.">
+                    Showing the latest {orders.data.limit}
+                  </span>
+                )}
+                {sameView && orders.data.updatedAt && !orders.loading && <span className="muted updated-at">Updated {timeAgo(orders.data.updatedAt)}</span>}
               </div>
             }
             empty={

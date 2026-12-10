@@ -389,3 +389,4 @@ table.grid { width: 100%; border-collapse: separate; border-spacing: 0; font-siz
 
 .orders-toolbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .updated-at { font-size: 12px; }
+.grid-error { padding: 10px 12px 0; }

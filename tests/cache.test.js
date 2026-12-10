@@ -76,7 +76,25 @@ describe('order list query', () => {
     const open = await repo.listRecentOrders(200, 'open');
     expect(open.map((o) => o.salesId)).toEqual(['SO1']);
     expect(client.getPage).toHaveBeenCalledTimes(3);
+    expect(client.getPage.mock.calls[2][1].$top).toBe(1000); // reads further back when filtering here
     await repo.listRecentOrders(200, 'invoiced'); // remembers the query that worked
     expect(client.getPage).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe('D365 sign-in errors', () => {
+  it('reports a rejected client secret as a sign-in problem, not as D365 unreachable', async () => {
+    const { createD365Client } = await import('../server/d365/client.js');
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ error: 'invalid_client' }), { status: 401 }));
+    const client = createD365Client({ url: 'https://fo.test', tenantId: 't', clientId: 'c', clientSecret: 's', fetchImpl, maxRetries: 1 });
+    await expect(client.getPage('X', {})).rejects.toMatchObject({ code: 'AUTH_UPSTREAM', status: 502 });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports an unreachable sign-in service clearly', async () => {
+    const { createD365Client } = await import('../server/d365/client.js');
+    const fetchImpl = vi.fn(async () => { throw new TypeError('fetch failed'); });
+    const client = createD365Client({ url: 'https://fo.test', tenantId: 't', clientId: 'c', clientSecret: 's', fetchImpl, maxRetries: 1 });
+    await expect(client.getPage('X', {})).rejects.toMatchObject({ code: 'AUTH_UNREACHABLE' });
   });
 });

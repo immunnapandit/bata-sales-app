@@ -94,6 +94,11 @@ export function createSalesService(repo, { maxUploadRows = MAX_UPLOAD_ROWS, orde
       return orders.sort((a, b) => String(b.createdDateTime).localeCompare(String(a.createdDateTime)));
     },
 
+    /** Most orders one list returns in company scope (the latest ones), or null when unlimited. */
+    listLimit() {
+      return orderScope === 'company' ? COMPANY_SCOPE_LIMIT : null;
+    },
+
     /** When the cached order list for a view was loaded from D365 (null when not cached). */
     listCachedAt(view) {
       return orderScope === 'company' && typeof repo.listCachedAt === 'function' ? repo.listCachedAt(view) : null;

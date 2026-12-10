@@ -11,8 +11,10 @@ export const config = {
   requestTimeoutMs: 60_000,
   planAssortmentPageSize: 100,
   features: {
-    // Manager mentioned the Cancel Line Group action – confirm before go-live.
-    cancelLineGroup: env.VITE_FEATURE_CANCEL_LINE_GROUP !== 'false',
+    // Off until the Cancel Line Group action exists in D365 (the server answers 501 until then).
+    cancelLineGroup: env.VITE_FEATURE_CANCEL_LINE_GROUP === 'true',
+    // Off until the discount details entity is ready in D365.
+    discounts: env.VITE_FEATURE_DISCOUNTS === 'true',
   },
   version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev',
 };
