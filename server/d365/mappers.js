@@ -82,7 +82,7 @@ export function mapHeader(r) {
     freightBilling: yes(r.FreightBilling),
     shippingFrom: r.DefaultShippingWarehouseId ?? '',
     totalDiscountPct: num(r.TotalDiscountPercentage),
-    totalAmount: r.TotalAmount ?? null,
+    totalAmount: r.OrderTotalAmount ?? r.TotalAmount ?? null,
   };
 }
 

@@ -66,8 +66,6 @@ export default function SalesWorkspace() {
   const orderChecks = {
     all: () => true,
     open: (o) => o.status === ORDER_STATUS.OPEN,
-    credit: (o) => Boolean(o.creditHoldId),
-    draft: (o) => o.workflowStatus === 'Draft',
     invoiced: (o) => o.status === ORDER_STATUS.INVOICED,
   };
   const orderCounts = useMemo(() => {
@@ -138,17 +136,9 @@ export default function SalesWorkspace() {
     { key: 'customerAccount', label: 'Customer account' },
     { key: 'customerName', label: 'Customer name' },
     { key: 'status', label: 'Status', render: (r) => <StatusBadge value={r.status} /> },
-    { key: 'workflowStatus', label: 'Workflow', render: (r) => <StatusBadge value={r.workflowStatus} /> },
-    {
-      key: 'creditHoldId',
-      label: 'Credit',
-      value: (r) => (r.creditHoldId ? 'Credit hold' : ''),
-      render: (r) => (r.creditHoldId ? <StatusBadge value="Credit hold" /> : <span className="muted">—</span>),
-    },
     { key: 'documentStatus', label: 'Document status' },
     { key: 'site', label: 'Site' },
     { key: 'warehouse', label: 'Warehouse' },
-    { key: 'channel', label: 'Channel', defaultHidden: true },
     { key: 'orderType', label: 'Order type', defaultHidden: true },
     { key: 'invoiceAccount', label: 'Invoice account', defaultHidden: true },
     { key: 'requestedReceiptDate', label: 'Requested receipt', render: (r) => date(r.requestedReceiptDate), defaultHidden: true },
@@ -268,8 +258,6 @@ export default function SalesWorkspace() {
                 options={[
                   { key: 'all', label: 'All', count: orderCounts.all },
                   { key: 'open', label: 'Open', count: orderCounts.open, tone: 'info' },
-                  { key: 'credit', label: 'Credit hold', count: orderCounts.credit, tone: 'warning' },
-                  { key: 'draft', label: 'Workflow draft', count: orderCounts.draft },
                   { key: 'invoiced', label: 'Invoiced', count: orderCounts.invoiced, tone: 'success' },
                 ]}
               />

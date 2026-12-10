@@ -16,6 +16,21 @@ const BACK = [{ label: 'Sales', to: '/sales' }, { label: 'Sales orders', to: '/s
 // Cancelled lines stay visible but do not count in the totals, matching the summary above the grid.
 const activeOnly = (key) => (r) => (r.lineStatus === ORDER_STATUS.CANCELLED ? 0 : r[key]);
 
+// SalesOrderLines has no line group field, so the line group is matched from the line groups
+// (EYVSalesAssortments): same item, and for a size line the group that has quantity in that size.
+// A line that matches no group, or more than one, is left empty rather than guessed.
+const pad3 = (v) => String(v ?? '').padStart(3, '0');
+function withLineGroups(lines, groups) {
+  if (!groups.length) return lines;
+  return lines.map((line) => {
+    if (line.lineGroup) return line;
+    const sameItem = groups.filter((g) => g.itemId === line.itemId);
+    const bySize = line.size ? sameItem.filter((g) => g.sizes.some((s) => s.size === pad3(line.size) && s.qty > 0)) : [];
+    const match = bySize.length === 1 ? bySize[0] : sameItem.length === 1 ? sameItem[0] : null;
+    return match ? { ...line, lineGroup: match.lineGroup } : line;
+  });
+}
+
 export default function SalesOrderDetail() {
   const { salesId } = useParams();
   const toast = useToast();
@@ -37,7 +52,7 @@ export default function SalesOrderDetail() {
       ]);
       return {
         header,
-        lines,
+        lines: withLineGroups(lines, groups.value ?? []),
         groups: groups.value ?? [],
         groupsError: groups.error ?? null,
         discount: discount.value ?? { summary: {}, lines: [] },
@@ -104,7 +119,6 @@ export default function SalesOrderDetail() {
     { key: 'productName', label: 'Product name' },
     { key: 'size', label: 'Size' },
     { key: 'variantNumber', label: 'Variant number', defaultHidden: true },
-    { key: 'assortmentType', label: 'Assortment type' },
     { key: 'salesCategory', label: 'Sales category', defaultHidden: true },
     { key: 'lineStatus', label: 'Line status', render: (r) => <StatusBadge value={r.lineStatus} /> },
     { key: 'qty', label: 'Quantity', align: 'num', render: (r) => qty(r.qty), total: true, formatTotal: qty, totalValue: activeOnly('qty') },
@@ -167,7 +181,7 @@ export default function SalesOrderDetail() {
         meta={
           <>
             <StatusBadge value={so.status} />
-            <StatusBadge value={so.workflowStatus} />
+            {so.workflowStatus && <StatusBadge value={so.workflowStatus} />}
             {so.creditHoldId && <StatusBadge value="Credit hold" />}
             <span className="muted" style={{ fontSize: 12.5 }}>
               Read-only. Editing and new orders come in the next phase.
@@ -263,7 +277,6 @@ export default function SalesOrderDetail() {
               <dl>
                 <Field label="Sales order">{so.salesId}</Field>
                 <Field label="Order type">{so.orderType}</Field>
-                <Field label="Channel">{so.channel}</Field>
                 <Field label="Customer account">{so.customerAccount}</Field>
                 <Field label="Customer name">{so.customerName}</Field>
                 <Field label="Invoice account">{so.invoiceAccount}</Field>
@@ -275,21 +288,16 @@ export default function SalesOrderDetail() {
                 <Field label="Order status">
                   <StatusBadge value={so.status} />
                 </Field>
-                <Field label="Workflow status">
-                  <StatusBadge value={so.workflowStatus} />
-                </Field>
                 <Field label="Document status">{so.documentStatus}</Field>
-                <Field label="Warehouse release status">{so.releaseStatus}</Field>
-                <Field label="DOM status">{so.domStatus}</Field>
+                {so.releaseStatus && <Field label="Warehouse release status">{so.releaseStatus}</Field>}
+                {so.domStatus && <Field label="DOM status">{so.domStatus}</Field>}
               </dl>
             </div>
             <div className="dl-group">
-              <h3>Credit &amp; charges</h3>
+              <h3>Credit &amp; discount</h3>
               <dl>
-                <Field label="Credit hold ID">{so.creditHoldId}</Field>
                 <Field label="In credit management">{yesNo(so.inCreditManagement)}</Field>
                 <Field label="Exclude from credit management">{yesNo(so.excludeFromCreditMgmt)}</Field>
-                <Field label="Freight billing">{yesNo(so.freightBilling)}</Field>
                 <Field label="Total discount %">{money(so.totalDiscountPct)}</Field>
               </dl>
             </div>
@@ -355,21 +363,17 @@ export default function SalesOrderDetail() {
                     <Field label="Line group status">
                       <StatusBadge value={group.status} />
                     </Field>
-                    <Field label="Customer">{group.customer}</Field>
+                    <Field label="Customer">{group.customer || so.customerAccount}</Field>
                     <Field label="Delivery date">{date(group.deliveryDate)}</Field>
-                    <Field label="Total qty">{qty(group.totalQty)}</Field>
+                    <Field label="Line group qty">{qty(group.totalQty)}</Field>
                     <Field label="Line quantity">{qty(group.lineQty)}</Field>
-                    <Field label="Remaining qty">{qty(group.remainingQty)}</Field>
-                    <Field label="Cancel qty">{qty(group.cancelQty)}</Field>
                     <Field label="Assortment type">{group.assortmentType}</Field>
                     <Field label="Assortment ID">{group.assortmentId}</Field>
-                    <Field label="Assortment code">{group.assortmentCode}</Field>
                     <Field label="Packing assortment total">{qty(group.packingAssortmentTotal)}</Field>
-                    <Field label="Site">{group.site}</Field>
+                    <Field label="Site">{group.site || so.site}</Field>
                     <Field label="Warehouse">{group.warehouse}</Field>
                     <Field label="Location">{group.location}</Field>
                     <Field label="No. of cartons">{qty(group.noOfCartons)}</Field>
-                    <Field label="Cartons picked">{qty(group.cartonsPicked)}</Field>
                     <Field label="Pack size">{qty(group.packSize)}</Field>
                     <Field label="MRP code">{group.mrpCode}</Field>
                     <Field label="Division code">{group.divisionCode}</Field>
@@ -399,7 +403,10 @@ export default function SalesOrderDetail() {
                           {[
                             ['Packing assortment', 'packing'],
                             ['Quantity', 'qty'],
-                          ].map(([label, k]) => (
+                          ]
+                            // D365 sends a packing row only for some line groups; hide it when empty.
+                            .filter(([, k]) => k === 'qty' || sumOf(k) > 0)
+                            .map(([label, k]) => (
                             <tr key={k}>
                               <td className="row-label">{label}</td>
                               {sizes.map((s) => (
