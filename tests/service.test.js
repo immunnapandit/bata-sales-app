@@ -34,6 +34,10 @@ describe('sales service', () => {
     expect((await svc.getDiscounts(ALICE, 'SO-A1')).summary.total).toBe(10);
   });
 
+  it('rejects an unknown order list view', async () => {
+    await expect(svc.listOrders(ALICE, 'drafts')).rejects.toMatchObject({ status: 400 });
+  });
+
   it('rejects malformed order numbers', async () => {
     await expect(svc.getOrder(ALICE, '')).rejects.toMatchObject({ status: 400 });
     await expect(svc.getOrder(ALICE, 'x'.repeat(41))).rejects.toMatchObject({ status: 400 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAsync } from '../hooks/useAsync';
@@ -18,6 +18,19 @@ const POLL_MAX_MS = 120_000;
 const POLL_STOP_AFTER_MS = 15 * 60_000;
 const soLink = (id) => `/sales-orders/${encodeURIComponent(id)}`;
 
+const ORDER_VIEW_OPTIONS = [
+  { key: 'open', label: 'Open orders', tone: 'info' },
+  { key: 'all', label: 'All' },
+  { key: 'invoiced', label: 'Invoiced', tone: 'success' },
+];
+
+function timeAgo(iso) {
+  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
+  if (!Number.isFinite(min) || min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  return `${Math.round(min / 60)} h ago`;
+}
+
 export default function SalesWorkspace() {
   const { user } = useAuth();
   const toast = useToast();
@@ -26,12 +39,26 @@ export default function SalesWorkspace() {
   const companyScope = user?.orderScope === 'company';
   const tab = (params.get('tab') ?? (companyScope ? 'orders' : 'uploads')) === 'orders' ? 'orders' : 'uploads';
   const [bufferFilter, setBufferFilter] = useState('all');
-  const [orderFilter, setOrderFilter] = useState('all');
+  const [orderView, setOrderView] = useState('open');
   const [uploadOpen, setUploadOpen] = useState(false);
 
   const buffer = useAsync((signal) => api.listBuffer(signal), [user?.email]);
-  const orders = useAsync((signal) => api.listOrders(signal), [user?.email]);
-  const reloadAll = () => Promise.all([buffer.reload(), orders.reload()]);
+  // One view (open / all / invoiced) is loaded at a time, filtered in D365, when its chip is clicked.
+  // The server keeps each view cached; Refresh asks it for fresh data.
+  const freshOrders = useRef(false);
+  const orders = useAsync(
+    (signal) => {
+      const refresh = freshOrders.current;
+      freshOrders.current = false;
+      return api.listOrders(orderView, { refresh }, signal);
+    },
+    [user?.email, orderView],
+    { keepData: false }
+  );
+  const reloadAll = () => {
+    freshOrders.current = true;
+    return Promise.all([buffer.reload(), orders.reload()]);
+  };
 
   // While rows wait for D365, refresh only the upload list, quietly and less and less often
   // (15 s, 30 s, 60 s, then every 2 min), and stop after 15 minutes or on an error, so a row that
@@ -63,22 +90,11 @@ export default function SalesWorkspace() {
     return c;
   }, [buffer.data]);
 
-  const orderChecks = {
-    all: () => true,
-    open: (o) => o.status === ORDER_STATUS.OPEN,
-    invoiced: (o) => o.status === ORDER_STATUS.INVOICED,
-  };
-  const orderCounts = useMemo(() => {
-    const rows = orders.data ?? [];
-    return Object.fromEntries(Object.entries(orderChecks).map(([k, f]) => [k, rows.filter(f).length]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orders.data]);
-
   const bufferRows =
     bufferFilter === 'all'
       ? buffer.data
       : buffer.data?.filter((r) => (bufferFilter === 'waiting' ? BUFFER_WAITING.includes(r.status) : r.status === bufferFilter));
-  const orderRows = orders.data?.filter(orderChecks[orderFilter]);
+  const orderRows = orders.data?.orders;
 
   const bufferColumns = [
     { key: 'status', label: 'Status', render: (r) => <StatusBadge value={r.status} /> },
@@ -148,7 +164,7 @@ export default function SalesWorkspace() {
 
   const tabs = [
     { key: 'uploads', label: 'Upload list', count: buffer.data?.length },
-    { key: 'orders', label: 'Sales orders', count: orders.data?.length },
+    { key: 'orders', label: 'Sales orders', count: orders.data?.orders.length },
   ];
 
   return (
@@ -251,20 +267,19 @@ export default function SalesWorkspace() {
             searchPlaceholder="Search order, customer"
             exportName="Sales orders"
             toolbar={
-              <FilterChips
-                label="Filter orders"
-                value={orderFilter}
-                onChange={setOrderFilter}
-                options={[
-                  { key: 'all', label: 'All', count: orderCounts.all },
-                  { key: 'open', label: 'Open', count: orderCounts.open, tone: 'info' },
-                  { key: 'invoiced', label: 'Invoiced', count: orderCounts.invoiced, tone: 'success' },
-                ]}
-              />
+              <div className="orders-toolbar">
+                <FilterChips
+                  label="Which sales orders"
+                  value={orderView}
+                  onChange={setOrderView}
+                  options={ORDER_VIEW_OPTIONS.map((o) => ({ ...o, count: o.key === orderView && !orders.loading ? orderRows?.length : undefined }))}
+                />
+                {orders.data?.updatedAt && !orders.loading && <span className="muted updated-at">Updated {timeAgo(orders.data.updatedAt)}</span>}
+              </div>
             }
             empty={
-              <EmptyState icon="orders" title={orderFilter === 'all' ? 'No sales orders yet' : 'No orders match this filter'}>
-                {orderFilter === 'all' ? 'Sales orders appear here once D365 has processed your uploads.' : 'Choose another filter.'}
+              <EmptyState icon="orders" title={orderView === 'all' ? 'No sales orders yet' : `No ${orderView === 'open' ? 'open' : 'invoiced'} orders`}>
+                {orderView === 'all' ? 'Sales orders appear here once D365 has processed your uploads.' : 'Choose another view.'}
               </EmptyState>
             }
           />

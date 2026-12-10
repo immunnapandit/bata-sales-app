@@ -21,9 +21,9 @@ function onUnauthorized() {
 /**
  * JSON request to the app's own server. Throws ApiError with a message that is safe to show.
  * @param {string} path  e.g. '/buffer'
- * @param {{method?:string, body?:any, signal?:AbortSignal, query?:object}} [opts]
+ * @param {{method?:string, body?:any, signal?:AbortSignal, query?:object, onHeaders?:(h:Headers)=>void}} [opts]
  */
-export async function request(path, { method = 'GET', body, signal, query } = {}) {
+export async function request(path, { method = 'GET', body, signal, query, onHeaders } = {}) {
   const qs = query
     ? `?${new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '')).toString()}`
     : '';
@@ -48,6 +48,7 @@ export async function request(path, { method = 'GET', body, signal, query } = {}
     throw new ApiError('Could not reach the server. Check your connection and try again.');
   }
 
+  if (res.ok) onHeaders?.(res.headers);
   const isJson = res.headers.get('content-type')?.includes('application/json');
   const data = isJson ? await res.json().catch(() => null) : null;
 

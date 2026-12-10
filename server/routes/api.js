@@ -6,6 +6,7 @@ const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(
 export function apiRouter(service, config = {}) {
   const r = Router();
   const user = (req) => req.user.email;
+  const fresh = (req) => ({ fresh: req.query.refresh === '1' });
 
   r.get('/me', (req, res) =>
     res.json({
@@ -28,11 +29,20 @@ export function apiRouter(service, config = {}) {
   );
 
   // ----- sales orders -----
-  r.get('/sales-orders', h(async (req, res) => res.json(await service.listOrders(user(req)))));
-  r.get('/sales-orders/:id', h(async (req, res) => res.json(await service.getOrder(user(req), req.params.id))));
-  r.get('/sales-orders/:id/lines', h(async (req, res) => res.json(await service.getLines(user(req), req.params.id))));
-  r.get('/sales-orders/:id/line-groups', h(async (req, res) => res.json(await service.getLineGroups(user(req), req.params.id))));
-  r.get('/sales-orders/:id/discounts', h(async (req, res) => res.json(await service.getDiscounts(user(req), req.params.id))));
+  r.get(
+    '/sales-orders',
+    h(async (req, res) => {
+      const view = req.query.view || 'open';
+      const orders = await service.listOrders(user(req), view, fresh(req));
+      const at = service.listCachedAt?.(view);
+      if (at) res.set('X-Data-Updated-At', new Date(at).toISOString());
+      res.json(orders);
+    })
+  );
+  r.get('/sales-orders/:id', h(async (req, res) => res.json(await service.getOrder(user(req), req.params.id, fresh(req)))));
+  r.get('/sales-orders/:id/lines', h(async (req, res) => res.json(await service.getLines(user(req), req.params.id, fresh(req)))));
+  r.get('/sales-orders/:id/line-groups', h(async (req, res) => res.json(await service.getLineGroups(user(req), req.params.id, fresh(req)))));
+  r.get('/sales-orders/:id/discounts', h(async (req, res) => res.json(await service.getDiscounts(user(req), req.params.id, fresh(req)))));
   r.post(
     '/sales-orders/:id/line-groups/:lineGroup/cancel',
     h(async (req, res) => res.json(await service.cancelLineGroup(user(req), req.params.id, req.params.lineGroup)))

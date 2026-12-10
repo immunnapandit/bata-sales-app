@@ -36,3 +36,6 @@ export const LINE_GROUP_STATUS = {
   PENDING: 'Pending',
   CANCELLED: 'Cancelled',
 };
+
+// Sales order list views. The list loads one view at a time, filtered in D365.
+export const ORDER_VIEWS = ['open', 'all', 'invoiced'];

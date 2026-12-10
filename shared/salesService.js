@@ -3,7 +3,7 @@
 
 import { badRequest, notFound, conflict } from './errors.js';
 import { MAX_UPLOAD_ROWS, validateUploadRow } from './uploadColumns.js';
-import { ORDER_STATUS, LINE_GROUP_STATUS } from './statuses.js';
+import { ORDER_STATUS, LINE_GROUP_STATUS, ORDER_VIEWS } from './statuses.js';
 
 const OWNERSHIP_TTL_MS = 15_000;
 const MAX_PAGE_SIZE = 500;
@@ -75,39 +75,50 @@ export function createSalesService(repo, { maxUploadRows = MAX_UPLOAD_ROWS, orde
       return results;
     },
 
-    async listOrders(user) {
+    /**
+     * @param {string} user
+     * @param {'open'|'all'|'invoiced'} [view] which orders to list; each view is one D365 query
+     * @param {{fresh?: boolean}} [opts] fresh: skip the server cache (Refresh button)
+     */
+    async listOrders(user, view = 'open', { fresh = false } = {}) {
+      if (!ORDER_VIEWS.includes(view)) throw badRequest(`View must be one of: ${ORDER_VIEWS.join(', ')}`);
       if (orderScope === 'company') {
-        const orders = await repo.listRecentOrders(COMPANY_SCOPE_LIMIT);
-        return orders.sort((a, b) => String(b.salesId).localeCompare(String(a.salesId), undefined, { numeric: true }));
+        const orders = await repo.listRecentOrders(COMPANY_SCOPE_LIMIT, view, { fresh });
+        return [...orders].sort((a, b) => String(b.salesId).localeCompare(String(a.salesId), undefined, { numeric: true }));
       }
       // Always fresh: new orders appear as soon as D365 has processed an upload.
       ownership.delete(user);
       const ids = [...(await ownedOrderIds(user))];
       if (!ids.length) return [];
-      const orders = await repo.listOrdersByIds(ids);
+      const orders = await repo.listOrdersByIds(ids, view);
       return orders.sort((a, b) => String(b.createdDateTime).localeCompare(String(a.createdDateTime)));
     },
 
-    async getOrder(user, salesId) {
+    /** When the cached order list for a view was loaded from D365 (null when not cached). */
+    listCachedAt(view) {
+      return orderScope === 'company' && typeof repo.listCachedAt === 'function' ? repo.listCachedAt(view) : null;
+    },
+
+    async getOrder(user, salesId, opts = {}) {
       await assertOwnsOrder(user, salesId);
-      const order = await repo.getOrder(salesId);
+      const order = await repo.getOrder(salesId, opts);
       if (!order) throw notFound(`Sales order ${salesId} was not found in D365`);
       return order;
     },
 
-    async getLines(user, salesId) {
+    async getLines(user, salesId, opts = {}) {
       await assertOwnsOrder(user, salesId);
-      return repo.getLines(salesId);
+      return repo.getLines(salesId, opts);
     },
 
-    async getLineGroups(user, salesId) {
+    async getLineGroups(user, salesId, opts = {}) {
       await assertOwnsOrder(user, salesId);
-      return repo.getLineGroups(salesId);
+      return repo.getLineGroups(salesId, opts);
     },
 
-    async getDiscounts(user, salesId) {
+    async getDiscounts(user, salesId, opts = {}) {
       await assertOwnsOrder(user, salesId);
-      return repo.getDiscounts(salesId);
+      return repo.getDiscounts(salesId, opts);
     },
 
     async cancelLineGroup(user, salesId, lineGroup) {

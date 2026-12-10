@@ -369,3 +369,23 @@ table.grid { width: 100%; border-collapse: separate; border-spacing: 0; font-siz
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Line groups: one card per line group with its size matrix */
+.lg-summary { margin: 0 0 12px; font-size: 13px; color: var(--n-600, var(--n-500)); }
+.lg-summary strong { color: var(--n-900); }
+.lg-summary .sep { margin: 0 8px; color: var(--n-300); }
+.lg-card { margin-bottom: 14px; scroll-margin-top: 80px; overflow: hidden; }
+.lg-card.focus { box-shadow: 0 0 0 2px var(--yellow); }
+.lg-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; background: var(--n-50); border-bottom: 1px solid var(--n-150); border-left: 4px solid var(--yellow); }
+.lg-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.lg-title .lg-id { font-size: 15px; font-weight: 700; }
+.lg-qty { font-weight: 700; font-variant-numeric: tabular-nums; }
+.lg-facts { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--n-150); }
+.lg-facts > div { min-width: 90px; }
+.lg-facts dt { font-size: 11.5px; color: var(--n-500); margin-bottom: 2px; }
+.lg-facts dd { margin: 0; font-weight: 600; }
+.lg-card .size-matrix td.num { text-align: center; font-variant-numeric: tabular-nums; }
+.lg-card .size-matrix th { min-width: 54px; }
+
+.orders-toolbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.updated-at { font-size: 12px; }

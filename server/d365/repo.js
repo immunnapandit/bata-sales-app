@@ -12,6 +12,17 @@ import {
   mapPlanAssortment,
 } from './mappers.js';
 
+// D365 SalesStatus enum: "Open order" is Backorder.
+const VIEW_STATUS = { open: 'Backorder', invoiced: 'Invoiced' };
+const statusFilter = (view) => (VIEW_STATUS[view] ? `SalesOrderStatus eq Microsoft.Dynamics.DataEntities.SalesStatus'${VIEW_STATUS[view]}'` : '');
+// Only the fields the order list shows. SalesOrderHeadersV2 has 200+ fields, some computed,
+// so asking for these few makes the list call much lighter.
+const LIST_SELECT = [
+  'dataAreaId', 'SalesOrderNumber', 'OrderingCustomerAccountNumber', 'SalesOrderName', 'InvoiceCustomerAccountNumber',
+  'SalesOrderStatus', 'SalesOrderProcessingStatus', 'OrderCreationDateTime', 'RequestedReceiptDate',
+  'DefaultShippingSiteId', 'DefaultShippingWarehouseId', 'OrderTotalAmount',
+].join(',');
+
 const CHUNK = 20; // order numbers per "or" filter – keeps URLs well under limits
 const INSERT_CONCURRENCY = 4;
 
@@ -34,6 +45,28 @@ export function createD365Repo(client, { company, entities: E, bufferUserField, 
   const userFilter = (user) => (bufferUserField ? ` and ${bufferUserField} eq ${odataString(user)}` : '');
   const co = `dataAreaId eq ${odataString(company)}`;
   const so = (id) => `SalesOrderNumber eq ${odataString(id)}`;
+
+  // Order list query, made as light as D365 allows. If D365 rejects the field list or the
+  // status filter (400, e.g. a field missing on this environment), it falls back step by step
+  // and remembers what worked, so the list keeps working instead of failing.
+  let listMode = 0; // 0: $select + status filter, 1: status filter only, 2: neither (filter here)
+  async function listHeaders(base, view) {
+    const sf = statusFilter(view);
+    for (;;) {
+      const q = { ...base };
+      if (listMode < 2 && sf) q.$filter = `${base.$filter} and ${sf}`;
+      if (listMode === 0) q.$select = LIST_SELECT;
+      try {
+        const rows = base.$top ? (await client.getPage(E.salesHeader, q)).value : await client.getAll(E.salesHeader, q);
+        const mapped = rows.map(mapHeader);
+        return listMode === 2 && sf ? mapped.filter((o) => o.status === (view === 'open' ? 'Open order' : 'Invoiced')) : mapped;
+      } catch (err) {
+        if (err.upstreamStatus !== 400 || listMode >= 2) throw err;
+        listMode += 1;
+        logger?.warn('order list query rejected by D365, using a simpler query', { mode: listMode, error: err.message });
+      }
+    }
+  }
 
   return {
     async listBuffer(user) {
@@ -65,19 +98,18 @@ export function createD365Repo(client, { company, entities: E, bufferUserField, 
       });
     },
 
-    async listOrdersByIds(ids) {
+    async listOrdersByIds(ids, view = 'all') {
       const out = [];
       for (let i = 0; i < ids.length; i += CHUNK) {
         const filter = ids.slice(i, i + CHUNK).map(so).join(' or ');
-        const rows = await client.getAll(E.salesHeader, { $filter: `${co} and (${filter})` });
-        out.push(...rows.map(mapHeader));
+        const rows = await listHeaders({ $filter: `${co} and (${filter})` }, view);
+        out.push(...rows);
       }
       return out;
     },
 
-    async listRecentOrders(top) {
-      const { value } = await client.getPage(E.salesHeader, { $filter: co, $orderby: 'SalesOrderNumber desc', $top: top });
-      return value.map(mapHeader);
+    async listRecentOrders(top, view = 'all') {
+      return listHeaders({ $filter: co, $orderby: 'SalesOrderNumber desc', $top: top }, view);
     },
 
     async getOrder(salesId) {

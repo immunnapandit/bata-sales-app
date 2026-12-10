@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { config } from '../config';
@@ -10,7 +10,7 @@ import { ConfirmDialog, EmptyState, ErrorMessage, Spinner, useToast } from '../c
 import { ORDER_STATUS, LINE_GROUP_STATUS } from '../../shared/statuses.js';
 import { date, dateTime, money, qty, yesNo } from '../format';
 
-const TABS = ['lines', 'header', 'groups', 'discount'];
+const TABS = ['header', 'discount', 'lines', 'groups'];
 const BACK = [{ label: 'Sales', to: '/sales' }, { label: 'Sales orders', to: '/sales?tab=orders' }];
 
 // Cancelled lines stay visible but do not count in the totals, matching the summary above the grid.
@@ -35,20 +35,24 @@ export default function SalesOrderDetail() {
   const { salesId } = useParams();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
-  const tab = TABS.includes(params.get('tab')) ? params.get('tab') : 'lines';
-  const setTab = (t) => setParams(t === 'lines' ? {} : { tab: t }, { replace: true });
+  const tab = TABS.includes(params.get('tab')) ? params.get('tab') : 'header';
+  const setTab = (t) => setParams(t === 'header' ? {} : { tab: t }, { replace: true });
 
+  // Refresh asks the server to skip its cache and go to D365.
+  const freshOrder = useRef(false);
   const order = useAsync(
     async (signal) => {
+      const refresh = freshOrder.current;
+      freshOrder.current = false;
       // Header and lines come from standard entities and are required.
       // Line groups and discounts come from Bata entities: if one is not available yet,
       // only that tab shows the problem instead of the whole page failing.
       const optional = (p) => p.then((value) => ({ value }), (error) => (signal.aborted ? Promise.reject(error) : { error }));
       const [header, lines, groups, discount] = await Promise.all([
-        api.getOrder(salesId, signal),
-        api.getLines(salesId, signal),
-        optional(api.getLineGroups(salesId, signal)),
-        optional(api.getDiscounts(salesId, signal)),
+        api.getOrder(salesId, signal, refresh),
+        api.getLines(salesId, signal, refresh),
+        optional(api.getLineGroups(salesId, signal, refresh)),
+        optional(api.getDiscounts(salesId, signal, refresh)),
       ]);
       return {
         header,
@@ -66,10 +70,11 @@ export default function SalesOrderDetail() {
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
+
   useEffect(() => {
-    const groups = order.data?.groups ?? [];
-    if (groups.length && !groups.some((g) => g.lineGroup === selectedGroup)) setSelectedGroup(groups[0].lineGroup);
-  }, [order.data, selectedGroup]);
+    if (tab !== 'groups' || !selectedGroup) return;
+    document.getElementById(`lg-${selectedGroup}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [tab, selectedGroup]);
 
   const d = order.data;
   const activeLines = useMemo(() => (d?.lines ?? []).filter((l) => l.lineStatus !== ORDER_STATUS.CANCELLED), [d]);
@@ -96,7 +101,7 @@ export default function SalesOrderDetail() {
   }
 
   const so = d.header;
-  const canCancel = config.features.cancelLineGroup && so.status === ORDER_STATUS.OPEN && group && group.status !== LINE_GROUP_STATUS.CANCELLED;
+  const canCancelGroup = (g) => config.features.cancelLineGroup && so.status === ORDER_STATUS.OPEN && g.status !== LINE_GROUP_STATUS.CANCELLED;
 
   const doCancel = async () => {
     setCancelling(true);
@@ -104,6 +109,7 @@ export default function SalesOrderDetail() {
       await api.cancelLineGroup(salesId, selectedGroup);
       toast(`Line group ${selectedGroup} cancelled`, { tone: 'success' });
       setConfirmCancel(false);
+      freshOrder.current = true;
       await order.reload();
     } catch (e) {
       toast(e.message, { tone: 'error', timeout: 8000 });
@@ -169,8 +175,6 @@ export default function SalesOrderDetail() {
     { key: 'location', label: 'Location', defaultHidden: true },
   ];
 
-  const sizes = group?.sizes ?? [];
-  const sumOf = (k) => sizes.reduce((a, s) => a + (Number(s[k]) || 0), 0);
 
   return (
     <>
@@ -189,7 +193,14 @@ export default function SalesOrderDetail() {
           </>
         }
         actions={
-          <button className="btn" onClick={order.reload} disabled={order.loading}>
+          <button
+            className="btn"
+            onClick={() => {
+              freshOrder.current = true;
+              order.reload();
+            }}
+            disabled={order.loading}
+          >
             {order.loading ? <span className="spinner spinner-sm" /> : <Icon name="refresh" size={15} />} Refresh
           </button>
         }
@@ -245,10 +256,10 @@ export default function SalesOrderDetail() {
         value={tab}
         onChange={setTab}
         tabs={[
-          { key: 'lines', label: 'Lines', count: d.lines.length },
           { key: 'header', label: 'Header' },
-          { key: 'groups', label: 'Line groups', count: d.groups.length },
           { key: 'discount', label: 'Discount details' },
+          { key: 'lines', label: 'Lines', count: d.lines.length },
+          { key: 'groups', label: 'Line groups', count: d.groups.length },
         ]}
       />
 
@@ -329,92 +340,88 @@ export default function SalesOrderDetail() {
             <EmptyState icon="tag" title="No line groups on this order" />
           </Card>
         ) : (
-          <div className="split">
-            <section className="card lg-list" aria-label="Line groups">
-              {d.groups.map((g) => (
-                <button key={g.lineGroup} className={`lg-item ${g.lineGroup === selectedGroup ? 'active' : ''}`} onClick={() => setSelectedGroup(g.lineGroup)}>
-                  <span className="lg-top">
-                    <span className="lg-id">{g.lineGroup}</span>
-                    <StatusBadge value={g.status} />
-                  </span>
-                  <span className="lg-sub">
-                    {[g.warehouse, `${qty(g.totalQty)} prs`, g.noOfCartons ? `${g.noOfCartons} carton${g.noOfCartons === 1 ? '' : 's'}` : '']
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </span>
-                </button>
-              ))}
-            </section>
-
-            {group && (
-              <div style={{ minWidth: 0 }}>
-                <Card
-                  title={`Line group ${group.lineGroup}`}
-                  actions={
-                    config.features.cancelLineGroup && (
-                      <button className="btn btn-sm btn-danger" disabled={!canCancel} onClick={() => setConfirmCancel(true)} title={canCancel ? '' : 'Only open line groups on open orders can be cancelled'}>
+          <>
+            <div className="lg-summary">
+              <strong>{d.groups.length}</strong> line group{d.groups.length === 1 ? '' : 's'}
+              <span className="sep">·</span>
+              <strong>{qty(d.groups.reduce((a, g) => a + g.totalQty, 0))}</strong> prs
+              <span className="sep">·</span>
+              <strong>{qty(d.groups.reduce((a, g) => a + g.noOfCartons, 0))}</strong> cartons
+            </div>
+            {d.groups.map((g) => {
+              const facts = [
+                ['Item', g.itemId],
+                ['Warehouse', g.warehouse],
+                ['Site', g.site || so.site],
+                ['Location', g.location],
+                ['Delivery date', date(g.deliveryDate)],
+                ['Cartons', g.noOfCartons ? qty(g.noOfCartons) : ''],
+                ['Assortment ID', g.assortmentId],
+                ['Assortment type', g.assortmentType],
+                ['Pack size', g.packSize ? qty(g.packSize) : ''],
+                ['MRP code', g.mrpCode],
+                ['Division', g.divisionCode],
+              ].filter(([, v]) => v);
+              const rows = [
+                ['Packing assortment', 'packing'],
+                ['Quantity', 'qty'],
+              ].filter(([, k]) => k === 'qty' || g.sizes.some((s) => s[k]));
+              const total = (k) => g.sizes.reduce((a, s) => a + (Number(s[k]) || 0), 0);
+              const cancellable = canCancelGroup(g);
+              return (
+                <section key={g.lineGroup} id={`lg-${g.lineGroup}`} className={`card lg-card ${g.lineGroup === selectedGroup ? 'focus' : ''}`}>
+                  <div className="lg-head">
+                    <div className="lg-title">
+                      <span className="lg-id">{g.lineGroup}</span>
+                      {g.status && <StatusBadge value={g.status} />}
+                      <span className="lg-qty">
+                        {qty(g.totalQty)} <span className="muted">prs</span>
+                      </span>
+                    </div>
+                    {config.features.cancelLineGroup && (
+                      <button
+                        className="btn btn-sm btn-danger"
+                        disabled={!cancellable}
+                        onClick={() => {
+                          setSelectedGroup(g.lineGroup);
+                          setConfirmCancel(true);
+                        }}
+                        title={cancellable ? '' : 'Only open line groups on open orders can be cancelled'}
+                      >
                         <Icon name="ban" size={14} /> Cancel line group
                       </button>
-                    )
-                  }
-                >
-                  <dl className="dl-grid">
-                    <Field label="Item number">{group.itemId}</Field>
-                    <Field label="Line group status">
-                      <StatusBadge value={group.status} />
-                    </Field>
-                    <Field label="Customer">{group.customer || so.customerAccount}</Field>
-                    <Field label="Delivery date">{date(group.deliveryDate)}</Field>
-                    <Field label="Line group qty">{qty(group.totalQty)}</Field>
-                    <Field label="Line quantity">{qty(group.lineQty)}</Field>
-                    <Field label="Assortment type">{group.assortmentType}</Field>
-                    <Field label="Assortment ID">{group.assortmentId}</Field>
-                    <Field label="Packing assortment total">{qty(group.packingAssortmentTotal)}</Field>
-                    <Field label="Site">{group.site || so.site}</Field>
-                    <Field label="Warehouse">{group.warehouse}</Field>
-                    <Field label="Location">{group.location}</Field>
-                    <Field label="No. of cartons">{qty(group.noOfCartons)}</Field>
-                    <Field label="Pack size">{qty(group.packSize)}</Field>
-                    <Field label="MRP code">{group.mrpCode}</Field>
-                    <Field label="Division code">{group.divisionCode}</Field>
-                  </dl>
-                </Card>
-
-                <section className="card">
-                  <div className="card-head">
-                    <h2 className="card-title">Size matrix</h2>
-                    <span className="muted" style={{ fontSize: 12.5 }}>
-                      {sizes.filter((s) => s.qty).length} of {sizes.length} sizes used
-                    </span>
+                    )}
                   </div>
-                  {sizes.length ? (
+                  <dl className="lg-facts">
+                    {facts.map(([label, value]) => (
+                      <div key={label}>
+                        <dt>{label}</dt>
+                        <dd>{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {g.sizes.length ? (
                     <div className="table-scroll">
                       <table className="grid size-matrix">
                         <thead>
                           <tr>
                             <th className="row-label">Size</th>
-                            {sizes.map((s) => (
+                            {g.sizes.map((s) => (
                               <th key={s.size}>{s.size}</th>
                             ))}
                             <th className="total-col">Total</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {[
-                            ['Packing assortment', 'packing'],
-                            ['Quantity', 'qty'],
-                          ]
-                            // D365 sends a packing row only for some line groups; hide it when empty.
-                            .filter(([, k]) => k === 'qty' || sumOf(k) > 0)
-                            .map(([label, k]) => (
+                          {rows.map(([label, k]) => (
                             <tr key={k}>
                               <td className="row-label">{label}</td>
-                              {sizes.map((s) => (
-                                <td key={s.size} className={`num ${s[k] ? '' : 'zero'}`} style={{ textAlign: 'center' }}>
-                                  {s[k]}
+                              {g.sizes.map((s) => (
+                                <td key={s.size} className={`num ${s[k] ? '' : 'zero'}`}>
+                                  {s[k] || '–'}
                                 </td>
                               ))}
-                              <td className="total-col">{sumOf(k)}</td>
+                              <td className="total-col">{qty(total(k))}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -424,9 +431,9 @@ export default function SalesOrderDetail() {
                     <EmptyState title="No size breakdown for this line group" />
                   )}
                 </section>
-              </div>
-            )}
-          </div>
+              );
+            })}
+          </>
         ))}
 
       {tab === 'discount' && d.discountError && (

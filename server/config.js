@@ -20,6 +20,13 @@ const oneOf = (name, value, allowed) => {
   return value;
 };
 
+function minutes(name, value, fallback) {
+  if (value === undefined || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0 || n > 24 * 60) throw new Error(`${name} must be a number of minutes between 0 and 1440`);
+  return n;
+}
+
 export function readConfig(env = process.env) {
   const nodeEnv = env.NODE_ENV || 'development';
   const isProd = nodeEnv === 'production';
@@ -32,6 +39,12 @@ export function readConfig(env = process.env) {
     devUser: (env.DEV_USER || '').toLowerCase(),
     orderScope: oneOf('ORDER_SCOPE', env.ORDER_SCOPE || 'uploads', ['uploads', 'company']),
     logLevel: env.LOG_LEVEL || (isProd ? 'info' : 'debug'),
+    // Server-side cache of D365 data (0 turns it off). The order lists are reloaded in the
+    // background every ORDER_CACHE_MINUTES; order details are kept DETAIL_CACHE_MINUTES.
+    cache: {
+      listRefreshMinutes: minutes('ORDER_CACHE_MINUTES', env.ORDER_CACHE_MINUTES, 30),
+      detailTtlMinutes: minutes('DETAIL_CACHE_MINUTES', env.DETAIL_CACHE_MINUTES, 5),
+    },
     rateLimitPerMinute: Number(env.RATE_LIMIT_PER_MINUTE || 300),
     d365: {
       url: (env.FO_URL || '').replace(/\/+$/, ''),
