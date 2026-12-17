@@ -202,6 +202,7 @@ export function mapPlanAssortment(r) {
     site: r.InventDim_InventSiteId ?? '',
     location: r.InventDim_wMSLocationId ?? '',
     batchNumber: r.InventBatch_inventBatchId || r.inventBatchId || '',
-    availableCartons: num(r.AvailPhysicalPerPair),
+    // Cartons = available pairs / pairs per carton; worked out here when the computed field is not read.
+    availableCartons: r.AvailPhysicalPerPair != null ? num(r.AvailPhysicalPerPair) : num(r.NoOfPairsVal) ? num(r.AvailPhysical) / num(r.NoOfPairsVal) : null,
   };
 }

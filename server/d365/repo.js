@@ -41,6 +41,12 @@ async function mapLimit(items, limit, fn) {
   return out;
 }
 
+// Plan assortment fields that are plain columns (no computed SizeAvailQty / AvailPhysicalPerPair).
+const PLAN_BASE_FIELDS = [
+  'ItemId', 'AvailPhysical', 'EYVPlanNumber', 'EYVAssortmentNumber', 'EYVBataBatchNumber', 'EYVAssortmentId', 'NoOfPairsVal',
+  'InventDim_InventLocationId', 'InventDim_InventSiteId', 'InventDim_wMSLocationId', 'InventBatch_inventBatchId',
+].join(',');
+
 export function createD365Repo(client, { company, entities: E, bufferUserField, bufferFields = {}, bufferOrderBy = 'SalesLineGroupId desc' }, logger) {
   const BF = { origSalesId: 'OrigSalesId', ...bufferFields };
   // Without a user field (testing) every row is shown and nothing is stamped.
@@ -52,6 +58,7 @@ export function createD365Repo(client, { company, entities: E, bufferUserField, 
   // status filter (400, e.g. a field missing on this environment), it falls back step by step
   // and remembers what worked, so the list keeps working instead of failing.
   let planCompanyField = 'InventSumDataAreaId';
+  let planMode = 0;
   let listMode = 0; // 0: $select + status filter, 1: status filter only, 2: neither (filter here)
   async function listHeaders(base, view) {
     const sf = statusFilter(view);
@@ -172,9 +179,14 @@ export function createD365Repo(client, { company, entities: E, bufferUserField, 
         .sort((a, b) => a.site.localeCompare(b.site));
     },
 
-    // EYVPlanAssortmentViewEntity (public name PlanAssortmentViews): on-hand stock per batch,
-    // a view over InventSum. Its company field is InventSumDataAreaId; if D365 exposes it as
-    // dataAreaId instead (primary company context), the query falls back once and remembers.
+    // EYVPlanAssortmentViewEntity (public name PlanAssortmentViews): on-hand stock per batch, a
+    // view over InventSum with Group By and two computed fields. Such views can make D365's SQL
+    // fail ("Cannot select a record in ... The SQL database has issued an error") on $count,
+    // the computed fields, or $orderby/$skip paging. So the query starts complete and, on a D365
+    // error, steps down to lighter forms and remembers the one that works:
+    //   0: $count + all fields + $orderby/$skip     1: no $count (reads one extra row instead)
+    //   2: also no computed fields (cartons worked out here)   3: also no $orderby/$skip (paged here, D365 order)
+    // Its company field is InventSumDataAreaId; if D365 rejects it (400), dataAreaId is used.
     async queryPlanAssortment({ site, warehouse, item, skip, top }) {
       for (;;) {
         const filters = [
@@ -183,19 +195,35 @@ export function createD365Repo(client, { company, entities: E, bufferUserField, 
           `InventDim_InventLocationId eq ${odataString(warehouse)}`,
         ];
         if (item) filters.push(`startswith(ItemId, ${odataString(item)})`);
+        const mode = planMode;
+        const q = { $filter: filters.join(' and ') };
+        if (mode === 0) q.$count = 'true';
+        if (mode >= 2) q.$select = PLAN_BASE_FIELDS;
+        if (mode < 3) {
+          q.$orderby = 'ItemId';
+          q.$skip = skip;
+          q.$top = mode === 0 ? top : top + 1;
+        } else {
+          q.$top = skip + top + 1;
+        }
         try {
-          const { value, count } = await client.getPage(E.planAssortment, {
-            $filter: filters.join(' and '),
-            $orderby: 'ItemId',
-            $top: top,
-            $skip: skip,
-            $count: 'true',
-          });
-          return { rows: value.map(mapPlanAssortment), total: count ?? value.length };
+          const { value, count } = await client.getPage(E.planAssortment, q);
+          // In mode 3 D365's own row order is kept (sorting only the rows read would scramble pages).
+          let rows = mode < 3 ? value : value.slice(skip);
+          if (mode === 0) return { rows: rows.map(mapPlanAssortment), total: count ?? skip + rows.length };
+          const more = rows.length > top;
+          rows = rows.slice(0, top);
+          // Without $count the exact total is unknown: report one more than shown while there is a next page.
+          return { rows: rows.map(mapPlanAssortment), total: skip + rows.length + (more ? 1 : 0), totalKnown: false };
         } catch (err) {
-          if (err.upstreamStatus !== 400 || planCompanyField === 'dataAreaId') throw err;
-          logger?.warn('plan assortment company field rejected by D365, using dataAreaId', { error: err.message });
-          planCompanyField = 'dataAreaId';
+          if (err.upstreamStatus === 400 && planCompanyField !== 'dataAreaId') {
+            logger?.warn('plan assortment company field rejected by D365, using dataAreaId', { error: err.message });
+            planCompanyField = 'dataAreaId';
+            continue;
+          }
+          if (err.upstreamStatus !== 500 || planMode >= 3) throw err; // not on 429/503 throttling
+          planMode += 1;
+          logger?.warn('plan assortment query failed in D365, using a lighter query', { mode: planMode, error: err.message });
         }
       }
     },

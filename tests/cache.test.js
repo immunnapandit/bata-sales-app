@@ -141,3 +141,34 @@ describe('plan assortment (EYVPlanAssortmentViewEntity)', () => {
     expect(client.getPage.mock.calls[2][1].$filter.startsWith("dataAreaId eq '500'")).toBe(true);
   });
 });
+
+describe('plan assortment SQL error fallback', () => {
+  const rows = Array.from({ length: 5 }, (_, i) => ({ ItemId: `I${5 - i}`, AvailPhysical: 72, NoOfPairsVal: 36 }));
+  const sqlError = () => Object.assign(new Error('Cannot select a record in Sub Query (Subquery). The SQL database has issued an error.'), { upstreamStatus: 500 });
+
+  it('steps down to a query D365 can run, remembers it, and pages and works out cartons itself', async () => {
+    const client = {
+      getPage: vi.fn(async (_e, q) => {
+        if (q.$count || !q.$select || q.$orderby) throw sqlError(); // only the lightest form works
+        return { value: rows.slice(0, q.$top) };
+      }),
+      getAll: vi.fn(),
+    };
+    const repo = createD365Repo(client, { company: '500', entities: { planAssortment: 'PlanAssortmentViews' } });
+    const page1 = await repo.queryPlanAssortment({ site: 'S', warehouse: 'W', skip: 0, top: 2 });
+    expect(client.getPage).toHaveBeenCalledTimes(4);
+    expect(page1.rows.map((r) => r.itemId)).toEqual(['I5', 'I4']);
+    expect(page1.rows[0].availableCartons).toBe(2);
+    expect(page1.total).toBe(3); // more pages exist
+    const page3 = await repo.queryPlanAssortment({ site: 'S', warehouse: 'W', skip: 4, top: 2 });
+    expect(client.getPage).toHaveBeenCalledTimes(5); // remembered the working form
+    expect(page3).toMatchObject({ total: 5, rows: [{ itemId: 'I1' }] });
+  });
+
+  it('does not step down on throttling', async () => {
+    const client = { getPage: vi.fn(async () => { throw Object.assign(new Error('busy'), { upstreamStatus: 503 }); }), getAll: vi.fn() };
+    const repo = createD365Repo(client, { company: '500', entities: { planAssortment: 'PlanAssortmentViews' } });
+    await expect(repo.queryPlanAssortment({ site: 'S', warehouse: 'W', skip: 0, top: 2 })).rejects.toThrow('busy');
+    expect(client.getPage).toHaveBeenCalledTimes(1);
+  });
+});
