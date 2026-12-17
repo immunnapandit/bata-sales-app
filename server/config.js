@@ -70,7 +70,7 @@ export function readConfig(env = process.env) {
         salesLine: env.ENTITY_SALES_LINE || 'SalesOrderLines',
         lineGroup: env.ENTITY_LINE_GROUP || 'EYVSalesAssortments', // EYVSalesAssortmentEntity: line groups + size matrix
         discount: env.ENTITY_DISCOUNT || 'EYVSalesOrderDiscountDetails',
-        planAssortment: env.ENTITY_PLAN_ASSORTMENT || 'EYVPlanAssortmentViews',
+        planAssortment: env.ENTITY_PLAN_ASSORTMENT || 'PlanAssortmentViews',
         sites: env.ENTITY_SITES || 'OperationalSites',
         warehouses: env.ENTITY_WAREHOUSES || 'Warehouses',
       },

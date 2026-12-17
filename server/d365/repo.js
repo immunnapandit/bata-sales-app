@@ -51,6 +51,7 @@ export function createD365Repo(client, { company, entities: E, bufferUserField, 
   // Order list query, made as light as D365 allows. If D365 rejects the field list or the
   // status filter (400, e.g. a field missing on this environment), it falls back step by step
   // and remembers what worked, so the list keeps working instead of failing.
+  let planCompanyField = 'InventSumDataAreaId';
   let listMode = 0; // 0: $select + status filter, 1: status filter only, 2: neither (filter here)
   async function listHeaders(base, view) {
     const sf = statusFilter(view);
@@ -171,17 +172,32 @@ export function createD365Repo(client, { company, entities: E, bufferUserField, 
         .sort((a, b) => a.site.localeCompare(b.site));
     },
 
+    // EYVPlanAssortmentViewEntity (public name PlanAssortmentViews): on-hand stock per batch,
+    // a view over InventSum. Its company field is InventSumDataAreaId; if D365 exposes it as
+    // dataAreaId instead (primary company context), the query falls back once and remembers.
     async queryPlanAssortment({ site, warehouse, item, skip, top }) {
-      const filters = [co, `InventSiteId eq ${odataString(site)}`, `InventLocationId eq ${odataString(warehouse)}`];
-      if (item) filters.push(`startswith(ItemId, ${odataString(item)})`);
-      const { value, count } = await client.getPage(E.planAssortment, {
-        $filter: filters.join(' and '),
-        $orderby: 'ItemId',
-        $top: top,
-        $skip: skip,
-        $count: 'true',
-      });
-      return { rows: value.map(mapPlanAssortment), total: count ?? value.length };
+      for (;;) {
+        const filters = [
+          `${planCompanyField} eq ${odataString(company)}`,
+          `InventDim_InventSiteId eq ${odataString(site)}`,
+          `InventDim_InventLocationId eq ${odataString(warehouse)}`,
+        ];
+        if (item) filters.push(`startswith(ItemId, ${odataString(item)})`);
+        try {
+          const { value, count } = await client.getPage(E.planAssortment, {
+            $filter: filters.join(' and '),
+            $orderby: 'ItemId',
+            $top: top,
+            $skip: skip,
+            $count: 'true',
+          });
+          return { rows: value.map(mapPlanAssortment), total: count ?? value.length };
+        } catch (err) {
+          if (err.upstreamStatus !== 400 || planCompanyField === 'dataAreaId') throw err;
+          logger?.warn('plan assortment company field rejected by D365, using dataAreaId', { error: err.message });
+          planCompanyField = 'dataAreaId';
+        }
+      }
     },
   };
 }

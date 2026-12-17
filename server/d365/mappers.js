@@ -188,19 +188,20 @@ export function summarizeDiscounts(lines) {
   return { trade: sum('trade'), scheme: sum('scheme'), ncb: sum('ncb'), cash: sum('cash'), freight: sum('freight'), total: sum('totalDiscount') };
 }
 
+// EYVPlanAssortmentViewEntity fields, in the order of the D365 form (InventOnhandItem).
 export function mapPlanAssortment(r) {
   return {
     itemId: r.ItemId ?? '',
     available: num(r.AvailPhysical),
-    planNumber: r.PlanNumber ?? '',
-    assortmentNumber: r.AssortmentNumber ?? '',
-    bataBatchNumber: r.BataBatchNumber ?? '',
-    assortmentId: r.AssortmentId ?? '',
-    totalSizeWiseQty: r.TotalSizeWiseQuantity ?? '',
-    warehouse: r.InventLocationId ?? '',
-    site: r.InventSiteId ?? '',
-    location: r.WMSLocationId ?? '',
-    batchNumber: r.InventBatchId ?? '',
-    availableCartons: num(r.AvailableCartons),
+    planNumber: r.EYVPlanNumber ?? '',
+    assortmentNumber: r.EYVAssortmentNumber ?? '',
+    bataBatchNumber: r.EYVBataBatchNumber ?? '',
+    assortmentId: r.EYVAssortmentId ?? '',
+    totalSizeWiseQty: r.SizeAvailQty ?? '',
+    warehouse: r.InventDim_InventLocationId ?? '',
+    site: r.InventDim_InventSiteId ?? '',
+    location: r.InventDim_wMSLocationId ?? '',
+    batchNumber: r.InventBatch_inventBatchId || r.inventBatchId || '',
+    availableCartons: num(r.AvailPhysicalPerPair),
   };
 }

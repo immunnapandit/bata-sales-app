@@ -98,3 +98,46 @@ describe('D365 sign-in errors', () => {
     await expect(client.getPage('X', {})).rejects.toMatchObject({ code: 'AUTH_UNREACHABLE' });
   });
 });
+
+describe('plan assortment (EYVPlanAssortmentViewEntity)', () => {
+  const row = {
+    ItemId: '8546139', AvailPhysical: 288, EYVPlanNumber: 'JAN20', EYVAssortmentNumber: '8546139-060/12', EYVBataBatchNumber: 'JUN2026',
+    EYVAssortmentId: 'A-000001523', SizeAvailQty: '8546139-060/48_070/96', InventDim_InventLocationId: 'JAM-FB', InventDim_InventSiteId: 'JAM',
+    InventDim_wMSLocationId: '08018-FB-1', InventBatch_inventBatchId: 'A-000001523-JUN2026', AvailPhysicalPerPair: 8, NoOfPairsVal: 36,
+  };
+  const cfg = { company: '500', entities: { planAssortment: 'PlanAssortmentViews' } };
+
+  it('filters on the entity fields and maps every form column', async () => {
+    const client = { getPage: vi.fn(async () => ({ value: [row], count: 1 })), getAll: vi.fn() };
+    const repo = createD365Repo(client, cfg);
+    const res = await repo.queryPlanAssortment({ site: 'JAM', warehouse: 'JAM-FB', item: '854', skip: 0, top: 100 });
+    const [entity, q] = client.getPage.mock.calls[0];
+    expect(entity).toBe('PlanAssortmentViews');
+    expect(q.$filter).toBe(
+      "InventSumDataAreaId eq '500' and InventDim_InventSiteId eq 'JAM' and InventDim_InventLocationId eq 'JAM-FB' and startswith(ItemId, '854')",
+    );
+    expect(res).toEqual({
+      total: 1,
+      rows: [{
+        itemId: '8546139', available: 288, planNumber: 'JAN20', assortmentNumber: '8546139-060/12', bataBatchNumber: 'JUN2026',
+        assortmentId: 'A-000001523', totalSizeWiseQty: '8546139-060/48_070/96', warehouse: 'JAM-FB', site: 'JAM',
+        location: '08018-FB-1', batchNumber: 'A-000001523-JUN2026', availableCartons: 8,
+      }],
+    });
+  });
+
+  it('falls back to dataAreaId once when D365 rejects the company field, and remembers it', async () => {
+    const client = {
+      getPage: vi.fn(async (_e, q) => {
+        if (q.$filter.startsWith('InventSumDataAreaId')) throw Object.assign(new Error('bad field'), { upstreamStatus: 400 });
+        return { value: [row], count: 1 };
+      }),
+      getAll: vi.fn(),
+    };
+    const repo = createD365Repo(client, cfg);
+    await repo.queryPlanAssortment({ site: 'JAM', warehouse: 'JAM-FB', skip: 0, top: 100 });
+    await repo.queryPlanAssortment({ site: 'JAM', warehouse: 'JAM-FB', skip: 0, top: 100 });
+    expect(client.getPage).toHaveBeenCalledTimes(3);
+    expect(client.getPage.mock.calls[2][1].$filter.startsWith("dataAreaId eq '500'")).toBe(true);
+  });
+});
