@@ -109,9 +109,14 @@ export function mapLine(r) {
 
 // Line group header: EYVSalesLineGrpTable (one row per line group on a sales line).
 // Size matrix: EYVSalesLineGrpDetail, wide rows with one column per size (Size_10 ... Size_999)
-// and a RowType that says what the row holds (Qty = ordered quantity per size).
+// and a RowType that says what the row holds. Each line group has two rows (seen on Dev 20):
+//   "Quantity" (enum Qty)            = ordered pairs per size, e.g. 060/30 070/50 ... = 180
+//   "Packing assortment" (enum Pack…) = pairs per size in one carton, e.g. 060/6 070/10 ... = 36
+// so Quantity = Packing assortment x NoOfCartons. OData may send the enum name or its label.
 // Both link to the order by SourceRefId (= SalesId) and to the sales line by SourceRecId.
-const isQtyRow = (d) => String(d.RowType ?? '').toLowerCase() === 'qty';
+const rowType = (d) => String(d.RowType ?? '').toLowerCase().replace(/[^a-z]/g, '');
+const isQtyRow = (d) => ['qty', 'quantity'].includes(rowType(d));
+const isPackingRow = (d) => rowType(d).startsWith('pack');
 const sameGroup = (r) => (d) =>
   d.LineGroup === r.LineGroup && (d.SourceRecId == null || r.SourceRecId == null || String(d.SourceRecId) === String(r.SourceRecId));
 const sizeLabel = (code) => code.padStart(3, '0');
@@ -121,7 +126,7 @@ const enumText = (v) => (v && v !== 'None' ? v : '');
 export function mapLineGroup(r, details = []) {
   const rows = details.filter(sameGroup(r));
   const qtyRow = rows.find(isQtyRow);
-  const packingRow = rows.find((d) => !isQtyRow(d));
+  const packingRow = rows.find(isPackingRow) ?? rows.find((d) => !isQtyRow(d));
   const sizes = SIZE_CODES.map((code) => ({
     size: sizeLabel(code),
     packing: num(packingRow?.[`Size_${code}`]),

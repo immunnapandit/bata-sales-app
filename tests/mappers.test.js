@@ -20,6 +20,23 @@ describe('mapLineGroup (EYVSalesLineGrpTable + EYVSalesLineGrpDetail)', () => {
     expect(g.sizes[0]).toEqual({ size: '060', packing: 1, qty: 2 });
   });
 
+  it('reads the Dev 20 row types "Quantity" and "Packing assortment" (SOKOL2600000156, 8779190-1)', () => {
+    const h = { ...header, LineGroup: '8779190-1', SourceRecId: 5637226338, NoOfCartons: 5 };
+    const rows = [
+      { LineGroup: '8779190-1', SourceRecId: 5637226338, RowType: 'Packing assortment', Size_60: 6, Size_70: 10, Size_80: 10, Size_90: 6, Size_100: 4 },
+      { LineGroup: '8779190-1', SourceRecId: 5637226338, RowType: 'Quantity', Size_60: 30, Size_70: 50, Size_80: 50, Size_90: 30, Size_100: 20 },
+    ];
+    const g = mapLineGroup(h, rows);
+    expect(g.sizes).toEqual([
+      { size: '060', packing: 6, qty: 30 },
+      { size: '070', packing: 10, qty: 50 },
+      { size: '080', packing: 10, qty: 50 },
+      { size: '090', packing: 6, qty: 30 },
+      { size: '100', packing: 4, qty: 20 },
+    ]);
+    expect(g.sizes.reduce((a, x) => a + x.packing, 0) * 5).toBe(g.sizes.reduce((a, x) => a + x.qty, 0)); // 36 x 5 = 180
+  });
+
   it('maps the header fields', () => {
     const g = mapLineGroup(header, details);
     expect(g).toMatchObject({ lineGroup: '8306410-1', warehouse: 'JAM-GT', site: 'JAM', totalQty: 16, status: 'Approved' });
