@@ -68,7 +68,9 @@ export function readConfig(env = process.env) {
         buffer: env.ENTITY_BUFFER || 'SalesLineGroupBuffers', // confirmed on dev VM: EYVSalesLineGroupBufferEntity
         salesHeader: env.ENTITY_SALES_HEADER || 'SalesOrderHeadersV2',
         salesLine: env.ENTITY_SALES_LINE || 'SalesOrderLines',
-        lineGroup: env.ENTITY_LINE_GROUP || 'EYVSalesAssortments', // EYVSalesAssortmentEntity: line groups + size matrix
+        // EYVSalesAssortmentPackingEntity: copy of EYVSalesAssortmentEntity without the RowType = Quantity
+        // range, so each line group gives its Quantity and its Packing assortment row.
+        lineGroup: env.ENTITY_LINE_GROUP || 'EYVSalesAssortmentPackings',
         discount: env.ENTITY_DISCOUNT || 'EYVSalesOrderDiscountDetails',
         planAssortment: env.ENTITY_PLAN_ASSORTMENT || 'PlanAssortmentViews',
         sites: env.ENTITY_SITES || 'OperationalSites',
