@@ -45,7 +45,7 @@ describe('sales service', () => {
 
   it('upload: validates every row, inserts the good ones, stamps the user', async () => {
     const res = await svc.uploadRows(ALICE, [
-      { SalesId: 'A', CustAccount: 'C', ItemId: 'I', SalesQty: 2, Site: 'S1', Warehouse: 'W1', SubmittedBy: BOB },
+      { SalesId: 'A', CustAccount: 'C', ItemId: 'I', SalesQty: 2, Site: 'S1', Warehouse: 'W1', Channel: 'GT', SubmittedBy: BOB },
       { SalesId: 'B', SalesQty: 'x' },
     ]);
     expect(res[0].ok).toBe(true);

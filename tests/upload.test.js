@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { validateUploadRow } from '../shared/uploadColumns.js';
 import { mapSheetRows, toIsoDate } from '../src/lib/excel.js';
 
-const good = { SalesId: 'SO26-1', CustAccount: 'C1', ItemId: 'I1', SalesQty: 16, Site: 'JAM', Warehouse: 'JAM-GT' };
+const good = { SalesId: 'SO26-1', CustAccount: 'C1', ItemId: 'I1', SalesQty: 16, Site: 'JAM', Warehouse: 'JAM-GT', Channel: 'GT' };
 
 describe('validateUploadRow', () => {
   it('accepts a complete row and keeps only known fields', () => {
@@ -49,7 +49,7 @@ describe('Excel mapping', () => {
 
   it('matches headers loosely and reports missing and unknown columns', () => {
     const res = mapSheetRows([{ 'SALES ORDER': 'SO1', 'customer account': 'C1', 'Item Number': 'I1', quantity: 4, Site: 'JAM', Remarks: 'x' }]);
-    expect(res.missingColumns).toEqual(['Warehouse']);
+    expect(res.missingColumns).toEqual(['Channel', 'Warehouse']);
     expect(res.unknownHeaders).toEqual(['Remarks']);
     expect(res.rows[0].rowNo).toBe(2);
     expect(res.rows[0].payload.SalesQty).toBe(4);

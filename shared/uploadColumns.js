@@ -18,7 +18,7 @@ export const UPLOAD_COLUMNS = [
   { header: 'Item number', field: 'ItemId', required: true, maxLength: 20 },
   { header: 'Quantity', field: 'SalesQty', required: true, type: 'number', min: 0.0001 },
   { header: 'Assortment type', field: 'AssortmentType', maxLength: 40 },
-  { header: 'Channel', field: 'Channel', maxLength: 10 },
+  { header: 'Channel', field: 'Channel', required: true, maxLength: 10 }, // D365 validateWrite: "Channel must not be blank"
   { header: 'Site', field: 'Site', required: true, maxLength: 10 },
   { header: 'Warehouse', field: 'Warehouse', required: true, maxLength: 10 },
   { header: 'Location', field: 'Location', maxLength: 20 },

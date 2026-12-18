@@ -68,7 +68,7 @@ describe('HTTP API', () => {
     const res = await asUser(
       request(makeApp())
         .post('/api/buffer')
-        .send({ rows: [{ SalesId: 'A', CustAccount: 'C', ItemId: 'I', SalesQty: 1, Site: 'S', Warehouse: 'W', SubmittedBy: 'x@y.z' }] })
+        .send({ rows: [{ SalesId: 'A', CustAccount: 'C', ItemId: 'I', SalesQty: 1, Site: 'S', Warehouse: 'W', Channel: 'GT', SubmittedBy: 'x@y.z' }] })
     );
     expect(res.status).toBe(200);
     expect(res.body.inserted).toBe(1);
