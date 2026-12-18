@@ -124,12 +124,21 @@ export default function SalesWorkspace() {
     { key: 'custAccount', label: 'Customer' },
     { key: 'itemId', label: 'Item' },
     { key: 'qty', label: 'Quantity', align: 'num', render: (r) => qty(r.qty) },
+    {
+      key: 'sizes',
+      label: 'Sizes',
+      value: (r) => (r.sizes ?? []).map((s) => `${s.size.padStart(3, '0')}/${s.qty}`).join(' '),
+      render: (r) => <span className="nowrap">{(r.sizes ?? []).map((s) => `${s.size.padStart(3, '0')}/${s.qty}`).join(' · ')}</span>,
+    },
+    { key: 'noOfCartons', label: 'Cartons', align: 'num' },
     { key: 'assortmentType', label: 'Assortment type', defaultHidden: true },
-    { key: 'channel', label: 'Channel', defaultHidden: true },
+    { key: 'channel', label: 'Channel' },
     { key: 'site', label: 'Site' },
     { key: 'warehouse', label: 'Warehouse' },
     { key: 'location', label: 'Location', defaultHidden: true },
-    { key: 'noOfCartons', label: 'Cartons', align: 'num', defaultHidden: true },
+    { key: 'transporterId', label: 'Transporter' },
+    { key: 'customerRef', label: 'Customer ref', defaultHidden: true },
+    { key: 'pool', label: 'Pool', defaultHidden: true },
     { key: 'assortmentCode', label: 'Assortment code', defaultHidden: true },
     {
       key: 'isMutatedLine',
@@ -148,7 +157,11 @@ export default function SalesWorkspace() {
     { key: 'deliveryDate', label: 'Delivery date', render: (r) => date(r.deliveryDate) },
     { key: 'createdDateTime', label: 'Uploaded', render: (r) => dateTime(r.createdDateTime) },
     { key: 'modifiedDateTime', label: 'Last update', render: (r) => dateTime(r.modifiedDateTime), defaultHidden: true },
-  ];
+  ].filter(
+    // The buffer entity does not expose its created/modified date yet: hide those columns
+    // rather than show them empty (they come back on their own once the entity has them).
+    (c) => !['createdDateTime', 'modifiedDateTime'].includes(c.key) || (buffer.data ?? []).some((r) => r[c.key]),
+  );
 
   const orderColumns = [
     { key: 'salesId', label: 'Sales order', render: (r) => <Link className="cell-link" to={soLink(r.salesId)}>{r.salesId}</Link> },
@@ -205,7 +218,7 @@ export default function SalesWorkspace() {
       {tab === 'uploads' ? (
         <section className="card">
           <DataGrid
-            id="buffer"
+            id="buffer-v2"
             columns={bufferColumns}
             rows={bufferRows}
             loading={buffer.loading}

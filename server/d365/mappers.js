@@ -49,6 +49,7 @@ export function mapBuffer(r, userField, fields = {}) {
     style: r.Style ?? '',
     pool: r.SalesPoolId ?? '',
     customerRef: r.CustomerRef ?? '',
+    transporterId: r.TransporterId ?? '',
     sizes,
     createdDateTime: r[f.createdDateTime] ?? '',
     modifiedDateTime: r[f.modifiedDateTime] ?? '',
