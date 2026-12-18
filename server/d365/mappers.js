@@ -22,7 +22,8 @@ export function mapBuffer(r, userField, fields = {}) {
   const f = { origSalesId: 'OrigSalesId', createdDateTime: 'CreatedDateTime', modifiedDateTime: 'ModifiedDateTime', ...fields };
   const sizes = Object.keys(r)
     .filter((k) => /^Size_\d+$/.test(k) && Number(r[k]))
-    .map((k) => ({ size: k.slice(5), qty: num(r[k]) }));
+    .map((k) => ({ size: k.slice(5), qty: num(r[k]) }))
+    .sort((a, b) => Number(a.size) - Number(b.size)); // D365 sends the size fields in no useful order
   return {
     recId: String(r.SalesLineGroupId ?? ''),
     salesGroupRef: r.SalesLineGroupId ?? '',
