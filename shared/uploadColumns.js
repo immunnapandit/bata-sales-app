@@ -19,8 +19,10 @@ export const UPLOAD_COLUMNS = [
   { header: 'Quantity', field: 'SalesQty', required: true, type: 'number', min: 0.0001 },
   { header: 'Assortment type', field: 'AssortmentType', maxLength: 40 },
   { header: 'Channel', field: 'Channel', required: true, maxLength: 10 }, // D365 validateWrite: "Channel must not be blank"
-  { header: 'Site', field: 'Site', required: true, maxLength: 10 },
-  { header: 'Warehouse', field: 'Warehouse', required: true, maxLength: 10 },
+  // Not required: the D365 import file (one sheet per site) has no Site/Warehouse columns;
+  // D365 takes them from Ship from.
+  { header: 'Site', field: 'Site', maxLength: 10 },
+  { header: 'Warehouse', field: 'Warehouse', maxLength: 10 },
   { header: 'Location', field: 'Location', maxLength: 20 },
   { header: 'Delivery date', field: 'DeliveryDate', type: 'date' },
   { header: 'No of cartons', field: 'NoOfCartons', type: 'integer', min: 0 },
@@ -34,6 +36,11 @@ export const UPLOAD_COLUMNS = [
   { header: 'Sales price', field: 'SalesPrice', type: 'number', min: 0 },
   { header: 'Ship from', field: 'ShipFrom', maxLength: 20 },
   { header: 'Style', field: 'Style', maxLength: 20 },
+  // Sizes and quantities in one code, e.g. 3519182-110/6_120/8_130/8_010/8-(110*010)-30. D365 splits it.
+  { header: 'Item alt code', field: 'ItemAltCode', maxLength: 200 },
+  { header: 'Special price', field: 'SpecialPrice', type: 'noyes' },
+  { header: 'Exclude for mutation', field: 'ExcludeForMutation', type: 'noyes' },
+  { header: 'Freight billing', field: 'FreightBilling', type: 'noyes' },
   ...sizeColumns,
 ];
 
@@ -81,6 +88,11 @@ export function validateUploadRow(row) {
         continue;
       }
       payload[col.field] = n;
+    } else if (col.type === 'noyes') {
+      const v = String(raw).trim().toLowerCase();
+      if (['yes', 'y', 'true', '1'].includes(v) || raw === true) payload[col.field] = 'Yes';
+      else if (['no', 'n', 'false', '0'].includes(v) || raw === false) payload[col.field] = 'No';
+      else problems.push(`${col.header} must be Yes or No`);
     } else if (col.type === 'date') {
       const s = String(raw).trim();
       if (!isValidIsoDate(s)) {

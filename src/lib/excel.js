@@ -12,10 +12,12 @@ const pad = (n) => String(n).padStart(2, '0');
 export function toIsoDate(v) {
   if (v === undefined || v === null || v === '') return '';
   if (v instanceof Date && !Number.isNaN(v.getTime())) {
+    // Excel dates can arrive a few seconds before midnight; nudge forward so the day is right.
+    v = new Date(v.getTime() + 60_000);
     return `${v.getFullYear()}-${pad(v.getMonth() + 1)}-${pad(v.getDate())}`;
   }
   const s = String(v).trim();
-  let m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+  let m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?:[ T].*)?$/); // time part ignored
   if (m) return `${m[3]}-${pad(m[2])}-${pad(m[1])}`; // Indian format: day first
   m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (m) return `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
@@ -50,17 +52,33 @@ export function mapSheetRows(sheetRows) {
   return { rows, missingColumns, unknownHeaders, tooMany: rows.length > MAX_UPLOAD_ROWS };
 }
 
-export async function readUploadFile(file) {
+/** How well a header row fits the upload: required columns first, then any known column. */
+export function scoreHeaders(headers) {
+  const known = headers.map((h) => UPLOAD_COLUMNS.find((c) => norm(c.header) === norm(h) || norm(c.field) === norm(h))).filter(Boolean);
+  const required = new Set(known.filter((c) => c.required).map((c) => c.field)).size;
+  return required * 1000 + known.length;
+}
+
+/**
+ * Reads an upload file. A workbook can hold several sheets (for example one per site plus a
+ * summary sheet): without `sheetName` the sheet whose header row fits best is used.
+ */
+export async function readUploadFile(file, sheetName) {
   if (file.size > 10 * 1024 * 1024) throw new Error('The file is larger than 10 MB.');
   const XLSX = await loadXlsx();
   const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true });
-  const ws = wb.Sheets[wb.SheetNames[0]];
-  if (!ws) throw new Error('The file has no sheets.');
+  if (!wb.SheetNames.length) throw new Error('The file has no sheets.');
+  const sheets = wb.SheetNames.map((name) => {
+    const header = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '', blankrows: false })[0] ?? [];
+    return { name, score: scoreHeaders(header.map(String)) };
+  });
+  let chosen = sheetName && wb.SheetNames.includes(sheetName) ? sheetName : null;
+  if (!chosen) chosen = sheets.reduce((best, sh) => (sh.score > best.score ? sh : best), sheets[0]).name;
   const sheetRows = XLSX.utils
-    .sheet_to_json(ws, { defval: '', raw: true })
+    .sheet_to_json(wb.Sheets[chosen], { defval: '', raw: true })
     .filter((r) => Object.values(r).some((v) => String(v).trim() !== ''));
-  if (!sheetRows.length) throw new Error('The first sheet has no data rows under the header row.');
-  return mapSheetRows(sheetRows);
+  if (!sheetRows.length) throw new Error(`Sheet "${chosen}" has no data rows under the header row.`);
+  return { ...mapSheetRows(sheetRows), sheetName: chosen, sheets: sheets.map((sh) => sh.name) };
 }
 
 export async function downloadTemplate() {

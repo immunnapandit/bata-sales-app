@@ -12,6 +12,7 @@ export default function UploadDrawer({ onClose, onUploaded }) {
   const inputRef = useRef(null);
   const [step, setStep] = useState(0);
   const [fileName, setFileName] = useState('');
+  const fileRef = useRef(null);
   const [parsed, setParsed] = useState(null);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState(null);
@@ -26,7 +27,7 @@ export default function UploadDrawer({ onClose, onUploaded }) {
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose, sending]);
 
-  const pickFile = async (file) => {
+  const pickFile = async (file, sheetName) => {
     if (!file) return;
     if (!/\.(xlsx|xls|csv)$/i.test(file.name)) {
       setError({ message: 'Choose an Excel (.xlsx, .xls) or .csv file.' });
@@ -35,8 +36,9 @@ export default function UploadDrawer({ onClose, onUploaded }) {
     setError(null);
     setReading(true);
     setFileName(file.name);
+    fileRef.current = file;
     try {
-      const p = await readUploadFile(file);
+      const p = await readUploadFile(file, sheetName);
       setParsed(p);
       setOnlyProblems(false);
       setStep(1);
@@ -123,7 +125,7 @@ export default function UploadDrawer({ onClose, onUploaded }) {
               >
                 {reading ? <span className="spinner" /> : <Icon name="upload" size={28} />}
                 <strong>{reading ? `Reading ${fileName}…` : 'Drop the Excel file here, or click to browse'}</strong>
-                <span className="muted">.xlsx, .xls or .csv · first sheet · header row first · up to {MAX_UPLOAD_ROWS.toLocaleString('en-IN')} rows</span>
+                <span className="muted">.xlsx, .xls or .csv · the sheet with the right columns is picked · header row first · up to {MAX_UPLOAD_ROWS.toLocaleString('en-IN')} rows</span>
                 <input ref={inputRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={(e) => pickFile(e.target.files?.[0])} />
               </div>
 
@@ -152,6 +154,18 @@ export default function UploadDrawer({ onClose, onUploaded }) {
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
                 <Icon name="file" size={18} />
                 <strong>{fileName}</strong>
+                {parsed.sheets?.length > 1 && (
+                  <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
+                    Sheet
+                    <select className="select" style={{ height: 30, padding: '0 8px' }} value={parsed.sheetName} disabled={reading} onChange={(e) => pickFile(fileRef.current, e.target.value)}>
+                      {parsed.sheets.map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <span className="muted">{parsed.rows.length.toLocaleString('en-IN')} rows</span>
                 <span className="badge badge-success">{ok.length} ready</span>
                 {bad.length > 0 && <span className="badge badge-danger">{bad.length} with problems</span>}
