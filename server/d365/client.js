@@ -3,6 +3,7 @@
 // - timeout on every call, retry with back-off on throttling (429) and gateway errors
 // - follows @odata.nextLink for large result sets
 // - always cross-company, so callers filter on dataAreaId themselves
+// - OData $batch for bulk inserts: many records in one HTTP request
 
 import { AppError } from '../../shared/errors.js';
 
@@ -28,6 +29,73 @@ export function buildQuery(params = {}) {
     parts.push(`${k}=${encodeURIComponent(v)}`);
   }
   return parts.join('&');
+}
+
+let batchSeq = 0;
+const newBoundary = (kind) => `${kind}_${Date.now().toString(36)}_${(batchSeq++).toString(36)}`;
+
+/**
+ * Builds an OData $batch body that POSTs each record to `targetUrl`.
+ * Every record gets its own changeset, so one bad row fails alone and the others still go in.
+ */
+export function buildBatchBody(targetUrl, records) {
+  const batch = newBoundary('batch');
+  const lines = [];
+  records.forEach((record, i) => {
+    const changeset = newBoundary('changeset');
+    lines.push(
+      `--${batch}`,
+      `Content-Type: multipart/mixed; boundary=${changeset}`,
+      '',
+      `--${changeset}`,
+      'Content-Type: application/http',
+      'Content-Transfer-Encoding: binary',
+      `Content-ID: ${i + 1}`,
+      '',
+      `POST ${targetUrl} HTTP/1.1`,
+      'Content-Type: application/json; type=entry',
+      'Accept: application/json',
+      '',
+      JSON.stringify(record),
+      `--${changeset}--`,
+    );
+  });
+  lines.push(`--${batch}--`, '');
+  return { body: lines.join('\r\n'), contentType: `multipart/mixed; boundary=${batch}` };
+}
+
+/**
+ * Reads a multipart $batch response into one result per record, in request order:
+ * { status, body } where body is the parsed JSON (created record or error) or null.
+ */
+export function parseBatchResponse(text, count) {
+  const results = new Array(count).fill(null);
+  const order = [];
+  // Every response part holds one "HTTP/1.1 <status>" line; boundaries and nesting do not matter.
+  const parts = String(text).split(/\r?\n--[^\r\n]*/);
+  for (const part of parts) {
+    const statusMatch = part.match(/HTTP\/1\.1 (\d{3})[^\r\n]*/);
+    if (!statusMatch) continue;
+    const idMatch = part.slice(0, statusMatch.index).match(/Content-ID:\s*(\d+)/i);
+    const after = part.slice(statusMatch.index + statusMatch[0].length);
+    const blank = after.search(/\r?\n\r?\n/);
+    const raw = blank >= 0 ? after.slice(blank).trim() : '';
+    let body = null;
+    if (raw) {
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        body = { error: { message: raw.slice(0, 500) } };
+      }
+    }
+    const result = { status: Number(statusMatch[1]), body };
+    const id = idMatch ? Number(idMatch[1]) : NaN;
+    if (id >= 1 && id <= count && !results[id - 1]) results[id - 1] = result;
+    else order.push(result);
+  }
+  // Parts without a Content-ID (for example one error for the whole batch) fill the gaps in order.
+  for (let i = 0; i < count && order.length; i++) if (!results[i]) results[i] = order.shift();
+  return results;
 }
 
 export function createD365Client({ url, tenantId, clientId, clientSecret, timeoutMs = 30000, maxRetries = 3, fetchImpl = fetch, logger }) {
@@ -69,7 +137,7 @@ export function createD365Client({ url, tenantId, clientId, clientSecret, timeou
     return tokenRequest;
   }
 
-  async function request(method, pathOrUrl, { query, body } = {}) {
+  async function request(method, pathOrUrl, { query, body, rawBody, contentType, rawResponse = false, timeout = timeoutMs } = {}) {
     const isAbsolute = /^https:\/\//.test(pathOrUrl);
     let target = isAbsolute ? pathOrUrl : `${url}/data/${pathOrUrl}`;
     if (!isAbsolute) {
@@ -92,9 +160,10 @@ export function createD365Client({ url, tenantId, clientId, clientSecret, timeou
             Accept: 'application/json',
             'OData-Version': '4.0',
             ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+            ...(rawBody !== undefined ? { 'Content-Type': contentType, Prefer: 'odata.continue-on-error' } : {}),
           },
-          body: body !== undefined ? JSON.stringify(body) : undefined,
-          signal: AbortSignal.timeout(timeoutMs),
+          body: rawBody !== undefined ? rawBody : body !== undefined ? JSON.stringify(body) : undefined,
+          signal: AbortSignal.timeout(timeout),
         });
       } catch (err) {
         // A timeout is not retried: D365 was too slow once already, and retrying would make
@@ -138,6 +207,7 @@ export function createD365Client({ url, tenantId, clientId, clientSecret, timeou
         const message = json?.error?.innererror?.message || json?.error?.message || `D365 returned ${res.status}`;
         throw new D365Error(res.status, message);
       }
+      if (rawResponse) return res.text();
       if (res.status === 204) return null;
       return res.json();
     }
@@ -163,6 +233,22 @@ export function createD365Client({ url, tenantId, clientId, clientSecret, timeou
 
     async post(entity, body) {
       return request('POST', entity, { body });
+    },
+
+    /**
+     * Inserts many records in one OData $batch request.
+     * Returns one { ok, record } or { ok: false, error } per record, in the same order.
+     */
+    async batchPost(entity, records) {
+      if (!records.length) return [];
+      const { body, contentType } = buildBatchBody(`${url}/data/${entity}?cross-company=true`, records);
+      // More records per call need more time; a timeout is not retried (rows may already be in).
+      const text = await request('POST', `${url}/data/$batch`, { rawBody: body, contentType, rawResponse: true, timeout: Math.max(timeoutMs, records.length * 1500) });
+      return parseBatchResponse(text, records.length).map((r) => {
+        if (!r) return { ok: false, error: 'D365 sent no answer for this row' };
+        if (r.status >= 200 && r.status < 300) return { ok: true, record: r.body };
+        return { ok: false, error: r.body?.error?.innererror?.message || r.body?.error?.message || `D365 returned ${r.status}` };
+      });
     },
   };
 }

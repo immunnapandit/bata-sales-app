@@ -217,3 +217,121 @@ describe('testing without buffer user / orig sales fields', () => {
     expect(calls.at(-1).body).toEqual({ dataAreaId: '500', SalesId: 'A' });
   });
 });
+
+describe('OData $batch inserts', () => {
+  it('builds one changeset per record and reads the answers back in order', async () => {
+    const { buildBatchBody, parseBatchResponse } = await import('../server/d365/client.js');
+    const { body, contentType } = buildBatchBody('https://fo.test/data/SalesLineGroupBuffers?cross-company=true', [{ SalesId: 'A' }, { SalesId: 'B' }]);
+    const boundary = contentType.split('boundary=')[1];
+    expect(body.startsWith(`--${boundary}\r\n`)).toBe(true);
+    expect(body.trimEnd().endsWith(`--${boundary}--`)).toBe(true);
+    expect(body.match(/POST https:\/\/fo\.test\/data\/SalesLineGroupBuffers\?cross-company=true HTTP\/1\.1/g)).toHaveLength(2);
+    expect(body).toContain('{"SalesId":"B"}');
+    expect(body.match(/Content-Type: multipart\/mixed; boundary=changeset_/g)).toHaveLength(2);
+
+    // Answers may come back in any order; Content-ID puts them in place.
+    const reply = [
+      '--batchresponse_1',
+      'Content-Type: multipart/mixed; boundary=changesetresponse_2',
+      '',
+      '--changesetresponse_2',
+      'Content-Type: application/http',
+      'Content-ID: 2',
+      '',
+      'HTTP/1.1 400 Bad Request',
+      'Content-Type: application/json',
+      '',
+      '{"error":{"message":"Write failed","innererror":{"message":"Channel must not be blank"}}}',
+      '--changesetresponse_2--',
+      '--batchresponse_1',
+      'Content-Type: multipart/mixed; boundary=changesetresponse_3',
+      '',
+      '--changesetresponse_3',
+      'Content-Type: application/http',
+      'Content-ID: 1',
+      '',
+      'HTTP/1.1 201 Created',
+      'Content-Type: application/json; odata.metadata=minimal',
+      '',
+      '{"SalesLineGroupId":"SOLG1","SalesId":"A"}',
+      '--changesetresponse_3--',
+      '--batchresponse_1--',
+    ].join('\r\n');
+    const results = parseBatchResponse(reply, 2);
+    expect(results[0]).toEqual({ status: 201, body: { SalesLineGroupId: 'SOLG1', SalesId: 'A' } });
+    expect(results[1].status).toBe(400);
+  });
+
+  it('client.batchPost sends one request and reports each row', async () => {
+    const calls = [];
+    const fetchImpl = async (target, init) => {
+      if (target.includes('login.microsoftonline.com')) return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), { status: 200 });
+      calls.push({ target, init });
+      const reply = [
+        '--b',
+        'Content-Type: multipart/mixed; boundary=c1',
+        '',
+        '--c1',
+        'Content-ID: 1',
+        '',
+        'HTTP/1.1 201 Created',
+        '',
+        '{"SalesLineGroupId":"SOLG9"}',
+        '--c1--',
+        '--b',
+        'Content-Type: multipart/mixed; boundary=c2',
+        '',
+        '--c2',
+        'Content-ID: 2',
+        '',
+        'HTTP/1.1 400 Bad Request',
+        '',
+        '{"error":{"message":"Item does not exist"}}',
+        '--c2--',
+        '--b--',
+      ].join('\r\n');
+      return new Response(reply, { status: 200, headers: { 'Content-Type': 'multipart/mixed; boundary=b' } });
+    };
+    const client = createD365Client({ url: 'https://fo.test', tenantId: 't', clientId: 'c', clientSecret: 's', fetchImpl });
+    const out = await client.batchPost('SalesLineGroupBuffers', [{ SalesId: 'A' }, { SalesId: 'B' }]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].target).toBe('https://fo.test/data/$batch');
+    expect(calls[0].init.headers['Content-Type']).toMatch(/^multipart\/mixed; boundary=batch_/);
+    expect(out).toEqual([{ ok: true, record: { SalesLineGroupId: 'SOLG9' } }, { ok: false, error: 'Item does not exist' }]);
+  });
+
+  it('repo sends rows in batches of 100 and keeps per-row results', async () => {
+    const { createD365Repo } = await import('../server/d365/repo.js');
+    const sizes = [];
+    const client = {
+      batchPost: async (entity, records) => (sizes.push(records.length), records.map((r) => (r.SalesId === 'BAD' ? { ok: false, error: 'nope' } : { ok: true, record: { SalesLineGroupId: 'X', ...r } }))),
+      post: async () => {
+        throw new Error('single insert should not be used');
+      },
+    };
+    const repo = createD365Repo(client, { company: '500', entities: { buffer: 'SalesLineGroupBuffers' }, bufferUserField: null, bufferFields: {} });
+    const rows = Array.from({ length: 250 }, (_, i) => ({ SalesId: i === 120 ? 'BAD' : `S${i}` }));
+    const out = await repo.insertBufferRows('x@y.z', rows);
+    expect(sizes).toEqual([100, 100, 50]);
+    expect(out).toHaveLength(250);
+    expect(out[120]).toEqual({ ok: false, error: 'nope' });
+    expect(out.filter((r) => r.ok)).toHaveLength(249);
+  });
+
+  it('a failed batch request marks every row of that chunk', async () => {
+    const { createD365Repo } = await import('../server/d365/repo.js');
+    const client = {
+      batchPost: async () => {
+        throw Object.assign(new Error('D365 is busy right now'), { code: 'D365_BUSY' });
+      },
+    };
+    const repo = createD365Repo(client, { company: '500', entities: { buffer: 'SalesLineGroupBuffers' }, bufferUserField: null, bufferFields: {} });
+    const out = await repo.insertBufferRows('x@y.z', [{ SalesId: 'A' }, { SalesId: 'B' }]);
+    expect(out).toEqual([{ ok: false, error: 'D365 is busy right now' }, { ok: false, error: 'D365 is busy right now' }]);
+  });
+
+  it('BUFFER_INSERT_MODE=single goes back to one request per row', () => {
+    expect(readConfig({ AUTH_MODE: 'easyauth', ...D365 }).d365.insertMode).toBe('batch');
+    expect(readConfig({ AUTH_MODE: 'easyauth', BUFFER_INSERT_MODE: 'single', ...D365 }).d365.insertMode).toBe('single');
+  });
+});

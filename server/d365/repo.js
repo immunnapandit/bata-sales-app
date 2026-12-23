@@ -26,7 +26,8 @@ const LIST_SELECT = [
 
 const FALLBACK_READ_FACTOR = 5;
 const CHUNK = 20; // order numbers per "or" filter – keeps URLs well under limits
-const INSERT_CONCURRENCY = 4;
+const INSERT_CONCURRENCY = 4; // one-by-one inserts (BUFFER_INSERT_MODE=single)
+const INSERT_BATCH_SIZE = 100; // rows per OData $batch request
 
 async function mapLimit(items, limit, fn) {
   const out = new Array(items.length);
@@ -47,7 +48,7 @@ const PLAN_BASE_FIELDS = [
   'InventDim_InventLocationId', 'InventDim_InventSiteId', 'InventDim_wMSLocationId', 'InventBatch_inventBatchId',
 ].join(',');
 
-export function createD365Repo(client, { company, entities: E, bufferUserField, bufferFields = {}, bufferOrderBy = 'SalesLineGroupId desc' }, logger) {
+export function createD365Repo(client, { company, entities: E, bufferUserField, bufferFields = {}, bufferOrderBy = 'SalesLineGroupId desc', insertMode = 'batch' }, logger) {
   const BF = { origSalesId: 'OrigSalesId', ...bufferFields };
   // Without a user field (testing) every row is shown and nothing is stamped.
   const userFilter = (user) => (bufferUserField ? ` and ${bufferUserField} eq ${odataString(user)}` : '');
@@ -102,6 +103,27 @@ export function createD365Repo(client, { company, entities: E, bufferUserField, 
     },
 
     async insertBufferRows(user, payloads) {
+      const toBody = (payload) => ({ dataAreaId: company, ...payload, ...(bufferUserField ? { [bufferUserField]: user } : {}) });
+      const toResult = (r) => (r.ok ? { ok: true, record: r.record ? mapBuffer(r.record, bufferUserField, bufferFields) : null } : { ok: false, error: r.error });
+
+      if (insertMode === 'batch' && typeof client.batchPost === 'function') {
+        const out = [];
+        for (let i = 0; i < payloads.length; i += INSERT_BATCH_SIZE) {
+          const chunk = payloads.slice(i, i + INSERT_BATCH_SIZE);
+          try {
+            const results = await client.batchPost(E.buffer, chunk.map(toBody));
+            results.forEach((r) => !r.ok && logger?.warn('buffer insert failed', { error: r.error }));
+            out.push(...results.map(toResult));
+          } catch (err) {
+            // The whole request failed (busy, timeout, sign-in): every row of this chunk is reported.
+            logger?.warn('buffer batch insert failed', { rows: chunk.length, error: err.message });
+            const error = err.code === 'D365_UNREACHABLE' ? `${err.message} Check the upload list before sending these rows again.` : err.message;
+            out.push(...chunk.map(() => ({ ok: false, error })));
+          }
+        }
+        return out;
+      }
+
       return mapLimit(payloads, INSERT_CONCURRENCY, async (payload) => {
         try {
           const created = await client.post(E.buffer, { dataAreaId: company, ...payload, ...(bufferUserField ? { [bufferUserField]: user } : {}) });

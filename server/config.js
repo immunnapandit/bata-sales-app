@@ -64,6 +64,8 @@ export function readConfig(env = process.env) {
       },
       // Sort for the upload list. SalesLineGroupId (number sequence) is on the entity today.
       bufferOrderBy: env.BUFFER_ORDER_BY || 'SalesLineGroupId desc',
+      // batch = OData $batch, up to 100 rows per request (default); single = one request per row
+      insertMode: env.BUFFER_INSERT_MODE === 'single' ? 'single' : 'batch',
       entities: {
         buffer: env.ENTITY_BUFFER || 'SalesLineGroupBuffers', // confirmed on dev VM: EYVSalesLineGroupBufferEntity
         salesHeader: env.ENTITY_SALES_HEADER || 'SalesOrderHeadersV2',
