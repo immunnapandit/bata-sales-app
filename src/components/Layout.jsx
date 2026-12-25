@@ -7,6 +7,7 @@ import { ErrorBoundary } from './ui/feedback';
 
 const NAV = [
   { section: 'Sales' },
+  { to: '/dashboard', label: 'Dashboard', icon: 'chart' },
   { to: '/sales', label: 'Uploads & orders', icon: 'orders' },
   { section: 'Inventory' },
   { to: '/plan-assortment', label: 'Plan assortment', icon: 'inventory' },

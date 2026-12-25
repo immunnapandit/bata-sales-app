@@ -30,6 +30,8 @@ export const api = {
   getLineGroups: (id, signal, refresh) => request(`/sales-orders/${enc(id)}/line-groups`, { signal, query: { refresh: refresh ? 1 : undefined } }),
   getDiscounts: (id, signal, refresh) => request(`/sales-orders/${enc(id)}/discounts`, { signal, query: { refresh: refresh ? 1 : undefined } }),
   cancelLineGroup: (id, lineGroup) => request(`/sales-orders/${enc(id)}/line-groups/${enc(lineGroup)}/cancel`, { method: 'POST' }),
+  insights: (refresh, signal) => request('/insights', { query: { refresh: refresh ? 1 : undefined }, signal }),
+  checkInventory: (rows, signal) => request('/inventory/check', { method: 'POST', body: { rows }, signal }),
   listSites: (signal) => request('/inventory/sites', { signal }),
   planAssortment: (params, signal) => request('/inventory/plan-assortment', { query: params, signal }),
 };

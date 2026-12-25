@@ -4,6 +4,8 @@
 import { badRequest, notFound, conflict } from './errors.js';
 import { MAX_UPLOAD_ROWS, validateUploadRow } from './uploadColumns.js';
 import { ORDER_STATUS, LINE_GROUP_STATUS, ORDER_VIEWS } from './statuses.js';
+import { checkStock, stockQueries, ordersWithoutStock } from './inventoryCheck.js';
+import { buildInsights, insightsSince } from './insights.js';
 
 const OWNERSHIP_TTL_MS = 15_000;
 const MAX_PAGE_SIZE = 500;
@@ -16,7 +18,7 @@ const COMPANY_SCOPE_LIMIT = 200;
  *                                     standard sales order entity, so the order screens can be tested
  *                                     before the buffer entity is available.
  */
-export function createSalesService(repo, { maxUploadRows = MAX_UPLOAD_ROWS, orderScope = 'uploads' } = {}) {
+export function createSalesService(repo, { maxUploadRows = MAX_UPLOAD_ROWS, orderScope = 'uploads', inventoryCheck = 'warn', userWise = false, logger } = {}) {
   // Short cache of "which sales orders came from this user's uploads".
   const ownership = new Map();
 
@@ -40,6 +42,22 @@ export function createSalesService(repo, { maxUploadRows = MAX_UPLOAD_ROWS, orde
     if (!ids.has(salesId)) throw notFound(`Sales order ${salesId} was not found among your uploads`);
   }
 
+  /**
+   * Stock check for upload rows (payloads keyed by buffer field).
+   * { available: true, rows, summary } or, when D365 stock could not be read, { available: false, reason }.
+   */
+  async function runStockCheck(rows) {
+    if (typeof repo.stockFor !== 'function') return { available: false, reason: 'Stock check is not connected.' };
+    try {
+      const stock = [];
+      for (const { warehouse, items } of stockQueries(rows)) stock.push(...(await repo.stockFor(warehouse, items)));
+      return { available: true, ...checkStock(rows, stock) };
+    } catch (err) {
+      logger?.warn('stock check failed', { error: err.message });
+      return { available: false, reason: `Stock could not be read from D365 (plan assortment): ${err.message}` };
+    }
+  }
+
   return {
     async listBuffer(user) {
       return repo.listBuffer(user);
@@ -61,6 +79,25 @@ export function createSalesService(repo, { maxUploadRows = MAX_UPLOAD_ROWS, orde
         if (problems.length) results[index] = { index, ok: false, error: problems.join('; '), problems };
         else valid.push({ index, payload });
       });
+
+      // Block mode: every row of an order with a line short of stock stays out.
+      // If stock cannot be read, the rows go through (the D365 batch still validates them).
+      if (inventoryCheck === 'block' && valid.length) {
+        const check = await runStockCheck(valid.map((v) => v.payload));
+        if (check.available) {
+          const blockedOrders = ordersWithoutStock(valid.map((v) => v.payload), check.rows);
+          const keep = [];
+          valid.forEach((v, i) => {
+            const r = check.rows[i];
+            const short = r.status === 'short' || r.status === 'none';
+            if (short || blockedOrders.has(v.payload.SalesId)) {
+              const error = short ? `Not enough stock: ${r.message}` : `Not sent: another line of sales order ${v.payload.SalesId} does not have enough stock`;
+              results[v.index] = { index: v.index, ok: false, error, problems: [error] };
+            } else keep.push(v);
+          });
+          valid.splice(0, valid.length, ...keep);
+        }
+      }
 
       if (valid.length) {
         const inserted = await repo.insertBufferRows(
@@ -140,6 +177,41 @@ export function createSalesService(repo, { maxUploadRows = MAX_UPLOAD_ROWS, orde
 
     async listSites() {
       return repo.listSites();
+    },
+
+    /**
+     * Sales dashboard: KPIs, trend, top lists and insights. In 'uploads' scope only the user's
+     * own orders count; in 'company' scope (testing) all orders of the company.
+     */
+    async insights(user, { fresh = false } = {}) {
+      if (typeof repo.salesKpiData !== 'function') throw badRequest('The dashboard is not connected');
+      const now = new Date();
+      const since = insightsSince(now).toISOString();
+      const [data, buffer] = await Promise.all([
+        repo.salesKpiData(since, { fresh }),
+        repo.listBuffer(user).catch((err) => {
+          logger?.warn('dashboard upload rows could not be read', { error: err.message });
+          return [];
+        }),
+      ]);
+      let orders = data.orders;
+      if (orderScope !== 'company') {
+        const ids = await ownedOrderIds(user);
+        orders = orders.filter((o) => ids.has(o.salesId));
+      }
+      return {
+        ...buildInsights({ orders, lines: data.lines, buffer, userWise, now }),
+        scope: orderScope,
+        updatedAt: data.at ? new Date(data.at).toISOString() : now.toISOString(),
+      };
+    },
+
+    /** Stock check for the upload review step. rows: upload payloads keyed by buffer field. */
+    async checkInventory(rows) {
+      if (!Array.isArray(rows) || rows.length === 0) throw badRequest('No rows to check');
+      if (rows.length > maxUploadRows) throw badRequest(`A file can have at most ${maxUploadRows} rows`);
+      if (inventoryCheck === 'off') return { available: false, reason: 'The stock check is turned off.', mode: 'off' };
+      return { ...(await runStockCheck(rows)), mode: inventoryCheck };
     },
 
     async planAssortment({ site, warehouse, item, page = 0, pageSize = 100 }) {

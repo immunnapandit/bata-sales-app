@@ -16,7 +16,12 @@ import { silentLogger } from './lib/logger.js';
 
 export function createApp({ config, repo, logger = silentLogger, version = 'dev' }) {
   const app = express();
-  const service = createSalesService(repo, { orderScope: config.orderScope });
+  const service = createSalesService(repo, {
+    orderScope: config.orderScope,
+    inventoryCheck: config.inventoryCheck,
+    userWise: Boolean(config.d365?.bufferUserField),
+    logger,
+  });
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // behind App Service front end

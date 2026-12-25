@@ -78,6 +78,14 @@ export function createFakeRepo() {
         return { ok: true, record: clone(rec) };
       });
     },
+    async salesKpiData() {
+      const lines = Object.entries(db.lines).flatMap(([salesId, ls]) => ls.map((l) => ({ salesId, itemId: l.itemId, qty: l.qty, amount: l.netAmount })));
+      return { orders: clone(db.orders), lines, at: Date.now() };
+    },
+    async stockFor(warehouse, itemIds) {
+      if (db.stockError) throw Object.assign(new Error(db.stockError), { upstreamStatus: 500 });
+      return clone((db.stock ?? []).filter((s) => s.warehouse === warehouse && itemIds.includes(s.itemId)));
+    },
     async listOrdersByIds(ids) {
       return clone(db.orders.filter((o) => ids.includes(o.salesId)));
     },

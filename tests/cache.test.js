@@ -121,7 +121,7 @@ describe('plan assortment (EYVPlanAssortmentViewEntity)', () => {
       rows: [{
         itemId: '8546139', available: 288, planNumber: 'JAN20', assortmentNumber: '8546139-060/12', bataBatchNumber: 'JUN2026',
         assortmentId: 'A-000001523', totalSizeWiseQty: '8546139-060/48_070/96', warehouse: 'JAM-FB', site: 'JAM',
-        location: '08018-FB-1', batchNumber: 'A-000001523-JUN2026', availableCartons: 8,
+        location: '08018-FB-1', batchNumber: 'A-000001523-JUN2026', availableCartons: 8, pairsPerCarton: 36,
       }],
     });
   });

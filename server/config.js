@@ -38,6 +38,9 @@ export function readConfig(env = process.env) {
     authMode: oneOf('AUTH_MODE', env.AUTH_MODE || (isProd ? 'easyauth' : 'dev'), ['easyauth', 'dev']),
     devUser: (env.DEV_USER || '').toLowerCase(),
     orderScope: oneOf('ORDER_SCOPE', env.ORDER_SCOPE || 'uploads', ['uploads', 'company']),
+    // Stock check on Excel upload: warn = show a warning and still allow sending (default),
+    // block = rows of orders without enough stock are not sent, off = no check.
+    inventoryCheck: oneOf('UPLOAD_INVENTORY_CHECK', env.UPLOAD_INVENTORY_CHECK || 'warn', ['warn', 'block', 'off']),
     logLevel: env.LOG_LEVEL || (isProd ? 'info' : 'debug'),
     // Server-side cache of D365 data (0 turns it off). The order lists are reloaded in the
     // background every ORDER_CACHE_MINUTES; order details are kept DETAIL_CACHE_MINUTES.
@@ -66,6 +69,8 @@ export function readConfig(env = process.env) {
       bufferOrderBy: env.BUFFER_ORDER_BY || 'SalesLineGroupId desc',
       // batch = OData $batch, up to 100 rows per request (default); single = one request per row
       insertMode: env.BUFFER_INSERT_MODE === 'single' ? 'single' : 'batch',
+      // ImportStatus sent with every inserted row (EYVImportStatus enum name); empty = let D365 decide
+      initialStatus: env.BUFFER_INITIAL_STATUS ?? 'NotProcessed',
       entities: {
         buffer: env.ENTITY_BUFFER || 'SalesLineGroupBuffers', // confirmed on dev VM: EYVSalesLineGroupBufferEntity
         salesHeader: env.ENTITY_SALES_HEADER || 'SalesOrderHeadersV2',

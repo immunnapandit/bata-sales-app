@@ -214,55 +214,61 @@ describe('testing without buffer user / orig sales fields', () => {
     expect(rows[0].status).toBe('Not processed');
     expect(await repo.listBufferOrderIds('x@y.z')).toEqual([]);
     await repo.insertBufferRows('x@y.z', [{ SalesId: 'A' }]);
-    expect(calls.at(-1).body).toEqual({ dataAreaId: '500', SalesId: 'A' });
+    expect(calls.at(-1).body).toEqual({ dataAreaId: '500', SalesId: 'A', ImportStatus: 'NotProcessed' });
+  });
+});
+
+describe('D365 messages', () => {
+  it('keeps only the part of a validation message a user can act on', async () => {
+    const { tidyD365Message } = await import('../server/d365/client.js');
+    expect(
+      tidyD365Message("Write failed for table row of type 'EYVSalesLineGroupBufferEntity'. Infolog: Warning: Channel must not be blank. Specify a Channel before submission.; Warning: validateWrite failed on data source 'EYVSalesLineGroupBuffer (EYVSalesLineGroupBuffer)'.")
+    ).toBe('Channel must not be blank. Specify a Channel before submission.');
+    expect(tidyD365Message('D365 returned 500')).toBe('D365 returned 500');
   });
 });
 
 describe('OData $batch inserts', () => {
-  it('builds one changeset per record and reads the answers back in order', async () => {
+  it('puts each group (sales order) in one changeset and reads the answers back per group', async () => {
     const { buildBatchBody, parseBatchResponse } = await import('../server/d365/client.js');
-    const { body, contentType } = buildBatchBody('https://fo.test/data/SalesLineGroupBuffers?cross-company=true', [{ SalesId: 'A' }, { SalesId: 'B' }]);
+    const { body, contentType } = buildBatchBody('https://fo.test/data/SalesLineGroupBuffers?cross-company=true', [[{ SalesId: 'A' }, { SalesId: 'A' }], [{ SalesId: 'B' }]]);
     const boundary = contentType.split('boundary=')[1];
     expect(body.startsWith(`--${boundary}\r\n`)).toBe(true);
     expect(body.trimEnd().endsWith(`--${boundary}--`)).toBe(true);
-    expect(body.match(/POST https:\/\/fo\.test\/data\/SalesLineGroupBuffers\?cross-company=true HTTP\/1\.1/g)).toHaveLength(2);
-    expect(body).toContain('{"SalesId":"B"}');
+    expect(body.match(/POST https:\/\/fo\.test\/data\/SalesLineGroupBuffers\?cross-company=true HTTP\/1\.1/g)).toHaveLength(3);
     expect(body.match(/Content-Type: multipart\/mixed; boundary=changeset_/g)).toHaveLength(2);
+    expect(body.match(/Content-ID: (\d+)/g)).toEqual(['Content-ID: 1', 'Content-ID: 2', 'Content-ID: 3']);
 
-    // Answers may come back in any order; Content-ID puts them in place.
+    // Order A failed as a whole (one error for the changeset); order B was created.
     const reply = [
       '--batchresponse_1',
-      'Content-Type: multipart/mixed; boundary=changesetresponse_2',
-      '',
-      '--changesetresponse_2',
       'Content-Type: application/http',
-      'Content-ID: 2',
+      'Content-Transfer-Encoding: binary',
       '',
       'HTTP/1.1 400 Bad Request',
       'Content-Type: application/json',
       '',
-      '{"error":{"message":"Write failed","innererror":{"message":"Channel must not be blank"}}}',
-      '--changesetresponse_2--',
+      '{"error":{"message":"Write failed","innererror":{"message":"Item 999 does not exist"}}}',
       '--batchresponse_1',
       'Content-Type: multipart/mixed; boundary=changesetresponse_3',
       '',
       '--changesetresponse_3',
       'Content-Type: application/http',
-      'Content-ID: 1',
+      'Content-ID: 3',
       '',
       'HTTP/1.1 201 Created',
       'Content-Type: application/json; odata.metadata=minimal',
       '',
-      '{"SalesLineGroupId":"SOLG1","SalesId":"A"}',
+      '{"SalesLineGroupId":"SOLG1","SalesId":"B"}',
       '--changesetresponse_3--',
       '--batchresponse_1--',
     ].join('\r\n');
-    const results = parseBatchResponse(reply, 2);
-    expect(results[0]).toEqual({ status: 201, body: { SalesLineGroupId: 'SOLG1', SalesId: 'A' } });
-    expect(results[1].status).toBe(400);
+    const results = parseBatchResponse(reply, [2, 1]);
+    expect(results[0].map((r) => r.status)).toEqual([400, 400]);
+    expect(results[1]).toEqual([{ status: 201, body: { SalesLineGroupId: 'SOLG1', SalesId: 'B' } }]);
   });
 
-  it('client.batchPost sends one request and reports each row', async () => {
+  it('client.batchPost sends one request and reports each row per group', async () => {
     const calls = [];
     const fetchImpl = async (target, init) => {
       if (target.includes('login.microsoftonline.com')) return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), { status: 200 });
@@ -279,46 +285,69 @@ describe('OData $batch inserts', () => {
         '{"SalesLineGroupId":"SOLG9"}',
         '--c1--',
         '--b',
-        'Content-Type: multipart/mixed; boundary=c2',
-        '',
-        '--c2',
-        'Content-ID: 2',
+        'Content-Type: application/http',
         '',
         'HTTP/1.1 400 Bad Request',
         '',
         '{"error":{"message":"Item does not exist"}}',
-        '--c2--',
         '--b--',
       ].join('\r\n');
       return new Response(reply, { status: 200, headers: { 'Content-Type': 'multipart/mixed; boundary=b' } });
     };
     const client = createD365Client({ url: 'https://fo.test', tenantId: 't', clientId: 'c', clientSecret: 's', fetchImpl });
-    const out = await client.batchPost('SalesLineGroupBuffers', [{ SalesId: 'A' }, { SalesId: 'B' }]);
+    const out = await client.batchPost('SalesLineGroupBuffers', [[{ SalesId: 'A' }], [{ SalesId: 'B' }, { SalesId: 'B' }]]);
     expect(calls).toHaveLength(1);
     expect(calls[0].target).toBe('https://fo.test/data/$batch');
     expect(calls[0].init.headers['Content-Type']).toMatch(/^multipart\/mixed; boundary=batch_/);
-    expect(out).toEqual([{ ok: true, record: { SalesLineGroupId: 'SOLG9' } }, { ok: false, error: 'Item does not exist' }]);
+    expect(out).toEqual([
+      [{ ok: true, record: { SalesLineGroupId: 'SOLG9' } }],
+      [
+        { ok: false, error: 'Item does not exist' },
+        { ok: false, error: 'Item does not exist' },
+      ],
+    ]);
   });
 
-  it('repo sends rows in batches of 100 and keeps per-row results', async () => {
+  it('repo groups lines by sales order: one bad line fails its whole order only', async () => {
     const { createD365Repo } = await import('../server/d365/repo.js');
-    const sizes = [];
+    const sent = [];
     const client = {
-      batchPost: async (entity, records) => (sizes.push(records.length), records.map((r) => (r.SalesId === 'BAD' ? { ok: false, error: 'nope' } : { ok: true, record: { SalesLineGroupId: 'X', ...r } }))),
+      batchPost: async (entity, groups) => {
+        sent.push(groups.map((g) => g.map((r) => r.SalesId)));
+        // D365 rolls back a changeset when one of its records is bad.
+        return groups.map((g) => (g.some((r) => r.ItemId === 'BAD') ? g.map(() => ({ ok: false, error: 'Item BAD does not exist' })) : g.map((r) => ({ ok: true, record: { SalesLineGroupId: 'X', ...r } }))));
+      },
       post: async () => {
         throw new Error('single insert should not be used');
       },
     };
     const repo = createD365Repo(client, { company: '500', entities: { buffer: 'SalesLineGroupBuffers' }, bufferUserField: null, bufferFields: {} });
-    const rows = Array.from({ length: 250 }, (_, i) => ({ SalesId: i === 120 ? 'BAD' : `S${i}` }));
+    const rows = [
+      { SalesId: 'SO-1', ItemId: '1' },
+      { SalesId: 'SO-2', ItemId: '2' },
+      { SalesId: 'SO-1', ItemId: 'BAD' },
+      { SalesId: 'SO-2', ItemId: '3' },
+      { SalesId: 'SO-1', ItemId: '4' },
+    ];
     const out = await repo.insertBufferRows('x@y.z', rows);
-    expect(sizes).toEqual([100, 100, 50]);
-    expect(out).toHaveLength(250);
-    expect(out[120]).toEqual({ ok: false, error: 'nope' });
-    expect(out.filter((r) => r.ok)).toHaveLength(249);
+    expect(sent).toEqual([[['SO-1', 'SO-1', 'SO-1'], ['SO-2', 'SO-2']]]);
+    expect([0, 2, 4].every((i) => !out[i].ok && out[i].error.includes('Sales order SO-1') && out[i].error.includes('Item BAD does not exist'))).toBe(true);
+    expect(out[1].ok && out[3].ok).toBe(true);
   });
 
-  it('a failed batch request marks every row of that chunk', async () => {
+  it('keeps an order in one request and splits requests at about 100 rows', async () => {
+    const { createD365Repo } = await import('../server/d365/repo.js');
+    const sizes = [];
+    const client = { batchPost: async (entity, groups) => (sizes.push(groups.flat().length), groups.map((g) => g.map(() => ({ ok: true, record: null })))) };
+    const repo = createD365Repo(client, { company: '500', entities: { buffer: 'SalesLineGroupBuffers' }, bufferUserField: null, bufferFields: {} });
+    // 30 orders of 7 lines = 210 rows -> 98 + 98 + 14
+    const rows = Array.from({ length: 210 }, (_, i) => ({ SalesId: `SO-${Math.floor(i / 7)}` }));
+    const out = await repo.insertBufferRows('x@y.z', rows);
+    expect(sizes).toEqual([98, 98, 14]);
+    expect(out.every((r) => r.ok)).toBe(true);
+  });
+
+  it('a failed batch request marks every row of that request', async () => {
     const { createD365Repo } = await import('../server/d365/repo.js');
     const client = {
       batchPost: async () => {
@@ -327,7 +356,23 @@ describe('OData $batch inserts', () => {
     };
     const repo = createD365Repo(client, { company: '500', entities: { buffer: 'SalesLineGroupBuffers' }, bufferUserField: null, bufferFields: {} });
     const out = await repo.insertBufferRows('x@y.z', [{ SalesId: 'A' }, { SalesId: 'B' }]);
-    expect(out).toEqual([{ ok: false, error: 'D365 is busy right now' }, { ok: false, error: 'D365 is busy right now' }]);
+    expect(out).toEqual([
+      { ok: false, error: 'D365 is busy right now' },
+      { ok: false, error: 'D365 is busy right now' },
+    ]);
+  });
+
+  it('sends ImportStatus NotProcessed with each row, unless BUFFER_INITIAL_STATUS is empty', async () => {
+    const { createD365Repo } = await import('../server/d365/repo.js');
+    const sent = [];
+    const client = { batchPost: async (entity, groups) => (sent.push(...groups.flat()), groups.map((g) => g.map(() => ({ ok: true, record: null })))) };
+    const base = { company: '500', entities: { buffer: 'SalesLineGroupBuffers' }, bufferUserField: null, bufferFields: {} };
+    await createD365Repo(client, base).insertBufferRows('x@y.z', [{ SalesId: 'A' }]);
+    expect(sent.at(-1)).toEqual({ dataAreaId: '500', SalesId: 'A', ImportStatus: 'NotProcessed' });
+    await createD365Repo(client, { ...base, initialStatus: '' }).insertBufferRows('x@y.z', [{ SalesId: 'B' }]);
+    expect(sent.at(-1)).toEqual({ dataAreaId: '500', SalesId: 'B' });
+    expect(readConfig({ AUTH_MODE: 'easyauth', ...D365 }).d365.initialStatus).toBe('NotProcessed');
+    expect(readConfig({ AUTH_MODE: 'easyauth', BUFFER_INITIAL_STATUS: '', ...D365 }).d365.initialStatus).toBe('');
   });
 
   it('BUFFER_INSERT_MODE=single goes back to one request per row', () => {

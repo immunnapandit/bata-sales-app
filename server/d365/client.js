@@ -18,6 +18,21 @@ export class D365Error extends AppError {
   }
 }
 
+/**
+ * Shortens a D365 validation message to the part a user can act on:
+ * "Write failed for table row of type 'X'. Infolog: Warning: Item 9 does not exist.; Warning: validateWrite failed on data source 'Y'."
+ * -> "Item 9 does not exist."
+ */
+export function tidyD365Message(message) {
+  const s = String(message ?? '');
+  const parts = s
+    .replace(/^Write failed for table row of type '[^']*'\.\s*(Infolog:\s*)?/i, '')
+    .split(/;\s*/)
+    .map((p) => p.replace(/^(Warning|Error|Info):\s*/i, '').trim())
+    .filter((p) => p && !/^(validateWrite|validateField) failed/i.test(p));
+  return parts.length ? parts.join(' ').replace(/\.\s*\./g, '.') : s;
+}
+
 export function odataString(value) {
   return `'${String(value).replace(/'/g, "''")}'`;
 }
@@ -35,45 +50,41 @@ let batchSeq = 0;
 const newBoundary = (kind) => `${kind}_${Date.now().toString(36)}_${(batchSeq++).toString(36)}`;
 
 /**
- * Builds an OData $batch body that POSTs each record to `targetUrl`.
- * Every record gets its own changeset, so one bad row fails alone and the others still go in.
+ * Builds an OData $batch body that POSTs records to `targetUrl`.
+ * `groups` is a list of record lists: each group is one changeset, which D365 saves all
+ * together or not at all. (One group = one sales order, so a bad line fails its whole order.)
  */
-export function buildBatchBody(targetUrl, records) {
+export function buildBatchBody(targetUrl, groups) {
   const batch = newBoundary('batch');
   const lines = [];
-  records.forEach((record, i) => {
+  let contentId = 0;
+  for (const group of groups) {
     const changeset = newBoundary('changeset');
-    lines.push(
-      `--${batch}`,
-      `Content-Type: multipart/mixed; boundary=${changeset}`,
-      '',
-      `--${changeset}`,
-      'Content-Type: application/http',
-      'Content-Transfer-Encoding: binary',
-      `Content-ID: ${i + 1}`,
-      '',
-      `POST ${targetUrl} HTTP/1.1`,
-      'Content-Type: application/json; type=entry',
-      'Accept: application/json',
-      '',
-      JSON.stringify(record),
-      `--${changeset}--`,
-    );
-  });
+    lines.push(`--${batch}`, `Content-Type: multipart/mixed; boundary=${changeset}`, '');
+    for (const record of group) {
+      lines.push(
+        `--${changeset}`,
+        'Content-Type: application/http',
+        'Content-Transfer-Encoding: binary',
+        `Content-ID: ${++contentId}`,
+        '',
+        `POST ${targetUrl} HTTP/1.1`,
+        'Content-Type: application/json; type=entry',
+        'Accept: application/json',
+        '',
+        JSON.stringify(record),
+      );
+    }
+    lines.push(`--${changeset}--`);
+  }
   lines.push(`--${batch}--`, '');
   return { body: lines.join('\r\n'), contentType: `multipart/mixed; boundary=${batch}` };
 }
 
-/**
- * Reads a multipart $batch response into one result per record, in request order:
- * { status, body } where body is the parsed JSON (created record or error) or null.
- */
-export function parseBatchResponse(text, count) {
-  const results = new Array(count).fill(null);
-  const order = [];
-  // Every response part holds one "HTTP/1.1 <status>" line; boundaries and nesting do not matter.
-  const parts = String(text).split(/\r?\n--[^\r\n]*/);
-  for (const part of parts) {
+function readHttpParts(text) {
+  // Every response for one request holds one "HTTP/1.1 <status>" line, its headers, then the body.
+  const out = [];
+  for (const part of String(text).split(/\r?\n--[^\r\n]*/)) {
     const statusMatch = part.match(/HTTP\/1\.1 (\d{3})[^\r\n]*/);
     if (!statusMatch) continue;
     const idMatch = part.slice(0, statusMatch.index).match(/Content-ID:\s*(\d+)/i);
@@ -88,13 +99,42 @@ export function parseBatchResponse(text, count) {
         body = { error: { message: raw.slice(0, 500) } };
       }
     }
-    const result = { status: Number(statusMatch[1]), body };
-    const id = idMatch ? Number(idMatch[1]) : NaN;
-    if (id >= 1 && id <= count && !results[id - 1]) results[id - 1] = result;
-    else order.push(result);
+    out.push({ status: Number(statusMatch[1]), body, contentId: idMatch ? Number(idMatch[1]) : null });
   }
-  // Parts without a Content-ID (for example one error for the whole batch) fill the gaps in order.
-  for (let i = 0; i < count && order.length; i++) if (!results[i]) results[i] = order.shift();
+  return out;
+}
+
+/**
+ * Reads a $batch response into one result list per group, in request order:
+ * [[{ status, body }, ...], ...]. A failed changeset comes back as a single error,
+ * which is given to every record of that group.
+ */
+export function parseBatchResponse(text, groupSizes) {
+  const str = String(text);
+  const firstLine = str.trimStart().split(/\r?\n/)[0] ?? '';
+  const top = firstLine.startsWith('--') ? firstLine.replace(/--$/, '') : null;
+  // One top-level part per changeset, in the order the changesets were sent.
+  const topParts = top ? str.split(new RegExp(`(?:^|\\r?\\n)${top.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:--)?`)).filter((p) => /HTTP\/1\.1 \d{3}/.test(p)) : [str];
+  const results = [];
+  let firstId = 1;
+  groupSizes.forEach((size, g) => {
+    const parts = readHttpParts(topParts[g] ?? '');
+    let group;
+    if (parts.length === 1 && size > 1 && parts[0].status >= 300) {
+      group = Array.from({ length: size }, () => parts[0]);
+    } else {
+      group = new Array(size).fill(null);
+      const loose = [];
+      for (const p of parts) {
+        const i = p.contentId !== null ? p.contentId - firstId : -1;
+        if (i >= 0 && i < size && !group[i]) group[i] = p;
+        else loose.push(p);
+      }
+      for (let i = 0; i < size && loose.length; i++) if (!group[i]) group[i] = loose.shift();
+    }
+    results.push(group.map((p) => (p ? { status: p.status, body: p.body } : null)));
+    firstId += size;
+  });
   return results;
 }
 
@@ -204,7 +244,7 @@ export function createD365Client({ url, tenantId, clientId, clientSecret, timeou
       }
       if (!res.ok) {
         const json = await res.json().catch(() => null);
-        const message = json?.error?.innererror?.message || json?.error?.message || `D365 returned ${res.status}`;
+        const message = tidyD365Message(json?.error?.innererror?.message || json?.error?.message || `D365 returned ${res.status}`);
         throw new D365Error(res.status, message);
       }
       if (rawResponse) return res.text();
@@ -236,19 +276,24 @@ export function createD365Client({ url, tenantId, clientId, clientSecret, timeou
     },
 
     /**
-     * Inserts many records in one OData $batch request.
-     * Returns one { ok, record } or { ok: false, error } per record, in the same order.
+     * Inserts many records in one OData $batch request. `groups` is a list of record lists;
+     * each group is saved all together or not at all.
+     * Returns, per group, one { ok, record } or { ok: false, error } per record.
      */
-    async batchPost(entity, records) {
-      if (!records.length) return [];
-      const { body, contentType } = buildBatchBody(`${url}/data/${entity}?cross-company=true`, records);
+    async batchPost(entity, groups) {
+      const sizes = groups.map((g) => g.length);
+      const total = sizes.reduce((a, b) => a + b, 0);
+      if (!total) return groups.map(() => []);
+      const { body, contentType } = buildBatchBody(`${url}/data/${entity}?cross-company=true`, groups);
       // More records per call need more time; a timeout is not retried (rows may already be in).
-      const text = await request('POST', `${url}/data/$batch`, { rawBody: body, contentType, rawResponse: true, timeout: Math.max(timeoutMs, records.length * 1500) });
-      return parseBatchResponse(text, records.length).map((r) => {
-        if (!r) return { ok: false, error: 'D365 sent no answer for this row' };
-        if (r.status >= 200 && r.status < 300) return { ok: true, record: r.body };
-        return { ok: false, error: r.body?.error?.innererror?.message || r.body?.error?.message || `D365 returned ${r.status}` };
-      });
+      const text = await request('POST', `${url}/data/$batch`, { rawBody: body, contentType, rawResponse: true, timeout: Math.max(timeoutMs, total * 1500) });
+      return parseBatchResponse(text, sizes).map((group) =>
+        group.map((r) => {
+          if (!r) return { ok: false, error: 'D365 sent no answer for this row' };
+          if (r.status >= 200 && r.status < 300) return { ok: true, record: r.body };
+          return { ok: false, error: tidyD365Message(r.body?.error?.innererror?.message || r.body?.error?.message || `D365 returned ${r.status}`) };
+        }),
+      );
     },
   };
 }

@@ -30,6 +30,7 @@ export function AuthProvider({ children }) {
               name: me.name && me.name !== me.email ? me.name : nameFromEmail(me.email),
               orderScope: me.orderScope ?? 'uploads',
               bufferScope: me.bufferScope ?? 'user',
+              inventoryCheck: me.inventoryCheck ?? 'warn',
             }
           : null
       );

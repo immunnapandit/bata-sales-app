@@ -4,6 +4,14 @@ import { UPLOAD_COLUMNS, MAX_UPLOAD_ROWS } from '../../shared/uploadColumns.js';
 import { readUploadFile, downloadTemplate } from '../lib/excel';
 import Icon from './ui/Icon';
 import { ErrorMessage, useToast } from './ui/feedback';
+import { useAuth } from '../auth/AuthContext';
+
+const STOCK_BADGE = {
+  ok: { tone: 'success', label: 'In stock' },
+  short: { tone: 'warning', label: 'Short' },
+  none: { tone: 'danger', label: 'No stock' },
+  unknown: { tone: 'neutral', label: 'Not checked' },
+};
 
 const STEPS = ['Choose file', 'Review rows', 'Sent to D365'];
 
@@ -20,6 +28,9 @@ export default function UploadDrawer({ onClose, onUploaded }) {
   const [onlyProblems, setOnlyProblems] = useState(false);
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState(null);
+  const { user } = useAuth() ?? {};
+  const stockMode = user?.inventoryCheck ?? 'warn';
+  const [stock, setStock] = useState(null); // { loading } | { available, reason, mode, rows, summary }
 
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && !sending && onClose();
@@ -52,7 +63,37 @@ export default function UploadDrawer({ onClose, onUploaded }) {
 
   const ok = parsed?.rows.filter((r) => !r.problems.length) ?? [];
   const bad = parsed?.rows.filter((r) => r.problems.length) ?? [];
-  const blocked = !parsed || parsed.missingColumns.length > 0 || parsed.tooMany || ok.length === 0;
+
+  // Stock check of the ready rows, against on-hand stock in D365 (plan assortment).
+  const checkable = Boolean(parsed) && !parsed.missingColumns.length && !parsed.tooMany && ok.length > 0 && stockMode !== 'off';
+  useEffect(() => {
+    if (!checkable) {
+      setStock(null);
+      return undefined;
+    }
+    const ctrl = new AbortController();
+    setStock({ loading: true });
+    api
+      .checkInventory(ok.map((r) => r.payload), ctrl.signal)
+      .then((res) => setStock(res))
+      .catch((e) => !ctrl.signal.aborted && setStock({ available: false, reason: e.message }));
+    return () => ctrl.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-check when a new file or sheet is read
+  }, [parsed, checkable]);
+
+  const stockByRow = new Map();
+  if (stock?.available) ok.forEach((r, i) => stockByRow.set(r.rowNo, stock.rows[i]));
+  // Block mode: every row of a sales order with a line short of stock stays out.
+  const blockedOrders = new Set();
+  if (stock?.available && stock.mode === 'block') {
+    ok.forEach((r) => {
+      const st = stockByRow.get(r.rowNo)?.status;
+      if (st === 'short' || st === 'none') blockedOrders.add(r.payload.SalesId);
+    });
+  }
+  const sendable = ok.filter((r) => !blockedOrders.has(r.payload.SalesId));
+  const shortRows = ok.filter((r) => ['short', 'none'].includes(stockByRow.get(r.rowNo)?.status));
+  const blocked = !parsed || parsed.missingColumns.length > 0 || parsed.tooMany || sendable.length === 0 || Boolean(stock?.loading);
   const previewCols = UPLOAD_COLUMNS.filter((c) => parsed?.rows.some((r) => r.payload[c.field] !== undefined));
   const shown = (onlyProblems ? bad : parsed?.rows ?? []).slice(0, 500);
 
@@ -60,7 +101,7 @@ export default function UploadDrawer({ onClose, onUploaded }) {
     setSending(true);
     setError(null);
     try {
-      const res = await api.uploadRows(ok.map((r) => r.payload));
+      const res = await api.uploadRows(sendable.map((r) => r.payload));
       setResult(res);
       setStep(2);
       onUploaded?.();
@@ -189,6 +230,35 @@ export default function UploadDrawer({ onClose, onUploaded }) {
                   <span>The file has more than {MAX_UPLOAD_ROWS.toLocaleString('en-IN')} rows. Split it into smaller files.</span>
                 </div>
               )}
+              {stock?.loading && (
+                <div className="notice notice-info">
+                  <span className="spinner spinner-sm" />
+                  <span>Checking stock in D365…</span>
+                </div>
+              )}
+              {stock && !stock.loading && !stock.available && (
+                <div className="notice notice-info">
+                  <Icon name="info" size={18} />
+                  <span>Stock was not checked. {stock.reason} The rows can still be sent.</span>
+                </div>
+              )}
+              {stock?.available && shortRows.length > 0 && (
+                <div className="notice notice-warning">
+                  <Icon name="alert" size={18} />
+                  <span>
+                    {shortRows.length} row{shortRows.length === 1 ? '' : 's'} ask{shortRows.length === 1 ? 's' : ''} for more than the warehouse has in stock.{' '}
+                    {stock.mode === 'block'
+                      ? `${blockedOrders.size} sales order${blockedOrders.size === 1 ? '' : 's'} with such lines will not be sent (all their lines).`
+                      : 'You can still send them; check the Stock column.'}
+                  </span>
+                </div>
+              )}
+              {stock?.available && shortRows.length === 0 && (
+                <div className="notice notice-success">
+                  <Icon name="check" size={18} />
+                  <span>Stock checked: the warehouses have enough stock for all ready rows.</span>
+                </div>
+              )}
               {parsed.unknownHeaders.length > 0 && (
                 <div className="notice notice-info">
                   <Icon name="info" size={18} />
@@ -203,6 +273,7 @@ export default function UploadDrawer({ onClose, onUploaded }) {
                       <tr>
                         <th className="num">Row</th>
                         <th>Check</th>
+                        {stockMode !== 'off' && <th>Stock</th>}
                         {previewCols.map((c) => (
                           <th key={c.field} className={c.type === 'number' || c.type === 'integer' ? 'num' : ''}>
                             {c.header}
@@ -223,6 +294,25 @@ export default function UploadDrawer({ onClose, onUploaded }) {
                               <span className="badge badge-success">OK</span>
                             )}
                           </td>
+                          {stockMode !== 'off' && (
+                            <td>
+                              {(() => {
+                                if (r.problems.length) return <span className="muted">—</span>;
+                                if (stock?.loading) return <span className="muted">Checking…</span>;
+                                const st = stockByRow.get(r.rowNo);
+                                if (!st) return <span className="muted">—</span>;
+                                const b = STOCK_BADGE[st.status] ?? STOCK_BADGE.unknown;
+                                const off = blockedOrders.has(r.payload.SalesId);
+                                const title = [st.message, off ? 'Not sent: this sales order has a line without enough stock.' : ''].filter(Boolean).join(' ');
+                                return (
+                                  <span title={title || undefined}>
+                                    <span className={`badge badge-${b.tone}`}>{off && st.status === 'ok' ? 'Order held' : b.label}</span>
+                                    {st.message && <span className="cell-error" style={{ marginLeft: 6, color: 'var(--n-700)' }}>{st.message}</span>}
+                                  </span>
+                                );
+                              })()}
+                            </td>
+                          )}
                           {previewCols.map((c) => (
                             <td key={c.field} className={c.type === 'number' || c.type === 'integer' ? 'num' : ''}>
                               {String(r.payload[c.field] ?? '')}
@@ -276,8 +366,8 @@ export default function UploadDrawer({ onClose, onUploaded }) {
                           .filter((r) => !r.ok)
                           .map((r) => (
                             <tr key={r.index}>
-                              <td className="num">{ok[r.index]?.rowNo ?? r.index + 1}</td>
-                              <td className="cell-error" style={{ maxWidth: 'none' }}>
+                              <td className="num">{sendable[r.index]?.rowNo ?? r.index + 1}</td>
+                              <td className="cell-error" style={{ maxWidth: 'none', display: 'table-cell', whiteSpace: 'normal' }}>
                                 {r.error}
                               </td>
                             </tr>
@@ -300,7 +390,7 @@ export default function UploadDrawer({ onClose, onUploaded }) {
               <span className="spacer" />
               <button className="btn btn-primary" onClick={send} disabled={blocked || sending}>
                 {sending ? <span className="spinner spinner-sm" /> : <Icon name="upload" size={15} />}
-                {sending ? 'Sending…' : `Send ${ok.length.toLocaleString('en-IN')} row${ok.length === 1 ? '' : 's'} to D365`}
+                {sending ? 'Sending…' : `Send ${sendable.length.toLocaleString('en-IN')} row${sendable.length === 1 ? '' : 's'} to D365`}
               </button>
             </>
           )}

@@ -55,6 +55,24 @@ export function withCache(repo, { listRefreshMs, detailTtlMs, listTop, views = [
       return loadList(view);
     },
 
+    /** Dashboard data, kept like the order lists (refreshed after listRefreshMs, or on Refresh). */
+    async salesKpiData(sinceIso, { fresh = false } = {}) {
+      if (typeof repo.salesKpiData !== 'function') throw new Error('Dashboard data is not available');
+      const key = `kpi|${sinceIso}`;
+      const hit = details.get(key);
+      const load = () =>
+        once(key, async () => {
+          const data = { ...(await repo.salesKpiData(sinceIso)), at: now() };
+          remember(key, data);
+          return data;
+        });
+      if (hit && !fresh) {
+        if (now() - hit.at > listRefreshMs) load().catch((err) => logger?.warn('background dashboard refresh failed', { error: err.message }));
+        return hit.data;
+      }
+      return load();
+    },
+
     /** When the list was last loaded from D365, per view (for the UI). */
     listCachedAt(view) {
       return lists.get(view)?.at ?? null;

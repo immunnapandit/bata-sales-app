@@ -14,6 +14,7 @@ export function apiRouter(service, config = {}) {
       name: req.user.name,
       orderScope: config.orderScope ?? 'uploads',
       bufferScope: config.d365 && !config.d365.bufferUserField ? 'all' : 'user',
+      inventoryCheck: config.inventoryCheck ?? 'warn',
     })
   );
 
@@ -50,7 +51,11 @@ export function apiRouter(service, config = {}) {
     h(async (req, res) => res.json(await service.cancelLineGroup(user(req), req.params.id, req.params.lineGroup)))
   );
 
+  // ----- dashboard -----
+  r.get('/insights', h(async (req, res) => res.json(await service.insights(user(req), fresh(req)))));
+
   // ----- inventory -----
+  r.post('/inventory/check', h(async (req, res) => res.json(await service.checkInventory(req.body?.rows))));
   r.get('/inventory/sites', h(async (_req, res) => res.json(await service.listSites())));
   r.get(
     '/inventory/plan-assortment',

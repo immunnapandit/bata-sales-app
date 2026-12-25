@@ -7,6 +7,7 @@ import { EmptyState, ErrorBoundary, ErrorMessage, Spinner, ToastProvider } from 
 const SalesWorkspace = lazy(() => import('./pages/SalesWorkspace'));
 const SalesOrderDetail = lazy(() => import('./pages/SalesOrderDetail'));
 const PlanAssortment = lazy(() => import('./pages/PlanAssortment'));
+const Dashboard = lazy(() => import('./pages/Dashboard'));
 
 function RequireAuth({ children }) {
   const { user, status, error, retry } = useAuth();
@@ -54,6 +55,7 @@ export default function App() {
                   }
                 >
                   <Route index element={<Navigate to="/sales" replace />} />
+                  <Route path="/dashboard" element={<Dashboard />} />
                   <Route path="/sales" element={<SalesWorkspace />} />
                   <Route path="/sales-orders/:salesId" element={<SalesOrderDetail />} />
                   <Route path="/plan-assortment" element={<PlanAssortment />} />

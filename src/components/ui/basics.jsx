@@ -53,13 +53,25 @@ export function PageHeader({ crumbs = [], title, subtitle, actions, meta }) {
 }
 
 export function Tabs({ tabs, value, onChange, label }) {
+  // Arrow keys / Home / End move between tabs, as screen-reader and keyboard users expect.
+  const onKeyDown = (e) => {
+    const i = tabs.findIndex((t) => t.key === value);
+    const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (next === undefined || !tabs.length) return;
+    e.preventDefault();
+    const t = tabs[(next + tabs.length) % tabs.length];
+    onChange(t.key);
+    e.currentTarget.querySelector(`[data-tab="${t.key}"]`)?.focus();
+  };
   return (
-    <div className="tabs" role="tablist" aria-label={label}>
+    <div className="tabs" role="tablist" aria-label={label} onKeyDown={onKeyDown}>
       {tabs.map((t) => (
         <button
           key={t.key}
+          data-tab={t.key}
           role="tab"
           aria-selected={value === t.key}
+          tabIndex={value === t.key ? 0 : -1}
           className={`tab ${value === t.key ? 'active' : ''}`}
           onClick={() => onChange(t.key)}
         >

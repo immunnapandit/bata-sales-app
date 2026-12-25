@@ -48,7 +48,7 @@ const PLAN_BASE_FIELDS = [
   'InventDim_InventLocationId', 'InventDim_InventSiteId', 'InventDim_wMSLocationId', 'InventBatch_inventBatchId',
 ].join(',');
 
-export function createD365Repo(client, { company, entities: E, bufferUserField, bufferFields = {}, bufferOrderBy = 'SalesLineGroupId desc', insertMode = 'batch' }, logger) {
+export function createD365Repo(client, { company, entities: E, bufferUserField, bufferFields = {}, bufferOrderBy = 'SalesLineGroupId desc', insertMode = 'batch', initialStatus = 'NotProcessed' }, logger) {
   const BF = { origSalesId: 'OrigSalesId', ...bufferFields };
   // Without a user field (testing) every row is shown and nothing is stamped.
   const userFilter = (user) => (bufferUserField ? ` and ${bufferUserField} eq ${odataString(user)}` : '');
@@ -103,22 +103,61 @@ export function createD365Repo(client, { company, entities: E, bufferUserField, 
     },
 
     async insertBufferRows(user, payloads) {
-      const toBody = (payload) => ({ dataAreaId: company, ...payload, ...(bufferUserField ? { [bufferUserField]: user } : {}) });
+      // Rows inserted over OData (single or $batch) skip the entity's DMF post-processing, which is
+      // what moves Importing -> Not processed. So the app sends the starting status itself.
+      const toBody = (payload) => ({
+        dataAreaId: company,
+        ...payload,
+        ...(initialStatus ? { ImportStatus: initialStatus } : {}),
+        ...(bufferUserField ? { [bufferUserField]: user } : {}),
+      });
       const toResult = (r) => (r.ok ? { ok: true, record: r.record ? mapBuffer(r.record, bufferUserField, bufferFields) : null } : { ok: false, error: r.error });
 
       if (insertMode === 'batch' && typeof client.batchPost === 'function') {
-        const out = [];
-        for (let i = 0; i < payloads.length; i += INSERT_BATCH_SIZE) {
-          const chunk = payloads.slice(i, i + INSERT_BATCH_SIZE);
+        // All lines of one sales order go in one changeset: if one line fails, D365 saves none
+        // of that order's lines, and the other orders still go in.
+        const bySalesId = new Map();
+        payloads.forEach((payload, index) => {
+          const key = payload.SalesId ? `so:${payload.SalesId}` : `row:${index}`;
+          if (!bySalesId.has(key)) bySalesId.set(key, []);
+          bySalesId.get(key).push(index);
+        });
+        // Requests of about INSERT_BATCH_SIZE rows; an order is never split across requests.
+        const requests = [];
+        let current = [];
+        let rows = 0;
+        for (const indexes of bySalesId.values()) {
+          if (current.length && rows + indexes.length > INSERT_BATCH_SIZE) {
+            requests.push(current);
+            current = [];
+            rows = 0;
+          }
+          current.push(indexes);
+          rows += indexes.length;
+        }
+        if (current.length) requests.push(current);
+
+        const out = new Array(payloads.length);
+        for (const groups of requests) {
           try {
-            const results = await client.batchPost(E.buffer, chunk.map(toBody));
-            results.forEach((r) => !r.ok && logger?.warn('buffer insert failed', { error: r.error }));
-            out.push(...results.map(toResult));
+            const results = await client.batchPost(E.buffer, groups.map((idx) => idx.map((i) => toBody(payloads[i]))));
+            groups.forEach((idx, g) => {
+              const failed = results[g].find((r) => !r.ok);
+              idx.forEach((i, k) => {
+                const r = results[g][k];
+                if (failed && idx.length > 1) {
+                  // D365 rolled back the whole order; say so on every line of it.
+                  out[i] = { ok: false, error: `Sales order ${payloads[i].SalesId}: not saved because a line of this order failed – ${failed.error}` };
+                } else out[i] = toResult(r);
+              });
+              if (failed) logger?.warn('buffer insert failed', { salesId: payloads[idx[0]].SalesId, rows: idx.length, error: failed.error });
+            });
           } catch (err) {
-            // The whole request failed (busy, timeout, sign-in): every row of this chunk is reported.
-            logger?.warn('buffer batch insert failed', { rows: chunk.length, error: err.message });
+            // The whole request failed (busy, timeout, sign-in): every row of it is reported.
+            const count = groups.reduce((n, idx) => n + idx.length, 0);
+            logger?.warn('buffer batch insert failed', { rows: count, error: err.message });
             const error = err.code === 'D365_UNREACHABLE' ? `${err.message} Check the upload list before sending these rows again.` : err.message;
-            out.push(...chunk.map(() => ({ ok: false, error })));
+            groups.flat().forEach((i) => (out[i] = { ok: false, error }));
           }
         }
         return out;
@@ -126,7 +165,7 @@ export function createD365Repo(client, { company, entities: E, bufferUserField, 
 
       return mapLimit(payloads, INSERT_CONCURRENCY, async (payload) => {
         try {
-          const created = await client.post(E.buffer, { dataAreaId: company, ...payload, ...(bufferUserField ? { [bufferUserField]: user } : {}) });
+          const created = await client.post(E.buffer, toBody(payload));
           return { ok: true, record: created ? mapBuffer(created, bufferUserField, bufferFields) : null };
         } catch (err) {
           logger?.warn('buffer insert failed', { error: err.message });
@@ -147,6 +186,41 @@ export function createD365Repo(client, { company, entities: E, bufferUserField, 
 
     async listRecentOrders(top, view = 'all') {
       return listHeaders({ $filter: co, $orderby: 'SalesOrderNumber desc', $top: top }, view);
+    },
+
+    /**
+     * Data for the sales dashboard: order headers created since `sinceIso`, and their lines
+     * (item, pairs, line amount). Lines are null when D365 refused them; the dashboard then
+     * shows counts only.
+     */
+    async salesKpiData(sinceIso) {
+      let orders;
+      try {
+        orders = await listHeaders({ $filter: `${co} and OrderCreationDateTime ge ${sinceIso}` }, 'all');
+      } catch (err) {
+        if (err.upstreamStatus !== 400) throw err;
+        // Date filter refused on this environment: read the latest orders and keep the window here.
+        logger?.warn('dashboard date filter rejected by D365, reading the latest orders', { error: err.message });
+        const latest = await listHeaders({ $filter: co, $orderby: 'SalesOrderNumber desc', $top: 5000 }, 'all');
+        orders = latest.filter((o) => String(o.createdDateTime) >= sinceIso);
+      }
+      let lines = null;
+      let linesError = null;
+      try {
+        // Lines carry no creation date; RequestedShippingDate is on or after the order date, so
+        // filtering on it keeps every line of the window's orders (extra lines are dropped later).
+        const raw = await client.getAll(
+          E.salesLine,
+          { $filter: `${co} and RequestedShippingDate ge ${sinceIso}`, $select: 'SalesOrderNumber,ItemNumber,OrderedSalesQuantity,LineAmount' },
+          { maxRows: 50000 }
+        );
+        lines = raw.map((l) => ({ salesId: l.SalesOrderNumber, itemId: l.ItemNumber ?? '', qty: Number(l.OrderedSalesQuantity) || 0, amount: Number(l.LineAmount) || 0 }));
+      } catch (err) {
+        if (err.code === 'D365_BUSY') throw err;
+        linesError = err.message;
+        logger?.warn('dashboard lines could not be read', { error: err.message });
+      }
+      return { orders, lines, linesError };
     },
 
     async getOrder(salesId) {
@@ -199,6 +273,35 @@ export function createD365Repo(client, { company, entities: E, bufferUserField, 
         }))
         .filter((s) => s.warehouses.length)
         .sort((a, b) => a.site.localeCompare(b.site));
+    },
+
+    /**
+     * On-hand stock of some items in one warehouse, for the upload stock check.
+     * Reads only plain columns (no computed fields), so it works in the lightest query form.
+     */
+    async stockFor(warehouse, itemIds) {
+      const out = [];
+      for (let i = 0; i < itemIds.length; i += CHUNK) {
+        const items = itemIds.slice(i, i + CHUNK).map((id) => `ItemId eq ${odataString(id)}`).join(' or ');
+        for (;;) {
+          try {
+            const rows = await client.getAll(
+              E.planAssortment,
+              { $filter: `${planCompanyField} eq ${odataString(company)} and InventDim_InventLocationId eq ${odataString(warehouse)} and (${items})`, $select: PLAN_BASE_FIELDS },
+              { maxRows: 5000 }
+            );
+            out.push(...rows.map(mapPlanAssortment));
+            break;
+          } catch (err) {
+            if (err.upstreamStatus === 400 && planCompanyField !== 'dataAreaId') {
+              planCompanyField = 'dataAreaId';
+              continue;
+            }
+            throw err;
+          }
+        }
+      }
+      return out;
     },
 
     // EYVPlanAssortmentViewEntity (public name PlanAssortmentViews): on-hand stock per batch, a
